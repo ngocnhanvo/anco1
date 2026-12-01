@@ -100,6 +100,8 @@ namespace vnnhan00000
                             jObj.Remove("md_nhomnangluc_id");
                             jObj.Remove("vattu");
                             jObj.Remove("ban_thanhpham");
+                            // NCC duoc quan ly tai ANCO1; khong dong bo nhacungung khi hieu luc phieu.
+                            jObj.Remove("nhacungung");
                             if (log.hanhdong == "add")
                             {
                                 rs.trangthai = Helper.SOANTHAO;
