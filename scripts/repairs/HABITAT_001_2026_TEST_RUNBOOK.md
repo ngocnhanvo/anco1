@@ -46,11 +46,21 @@ Ngày đối chiếu SQL chỉ đọc: **01/12/2026**. Không sửa dữ liệu 
 
 1. **Clone DB production/restored sang một TEST database trên một SQL Server khác**, đảm bảo kết nối độc lập và có backup. **Không dùng production connection string**. Xác nhận DB TEST giống snapshot kiểm tra.
 2. Trên giao diện TEST, dùng case có sẵn `CA01CopyDonHang_MD01LenhSanXuatKHDH` (nếu cần bản so sánh): sao chép PO thành **SOANTHAO**, kiểm tra đúng 43 dòng, số lượng; bản sao có mã PO mới. Không hiệu lực bản sao trên production.
-3. Trên TEST, mở script `HABITAT_001_2026_recover_missing_raw_TEST.sql`. Giữ `@Apply=0` để xem 24 dòng delta, 7 dòng sẽ tạo mới. Nếu preflight fail, **dừng, không sửa tay để qua guard**.
+3. Trên TEST, chạy `HABITAT_001_2026_TEST_VERIFY.sql` với `@ExpectApplied=0` và **lưu kết quả PVC, PNKNB, giao dịch kho trước sửa**. Sau đó mở script `HABITAT_001_2026_recover_missing_raw_TEST.sql`. Giữ `@Apply=0` để xem 24 dòng delta, 7 dòng sẽ tạo mới. Nếu preflight fail, **dừng, không sửa tay để qua guard**.
 4. Muốn áp dụng trên TEST, đặt `@Apply=1`, `@ConfirmTestOnly=1`, `@ExpectedTestDatabase` và `@ExpectedTestSqlServer` bằng đúng tên TEST. Script tự chặn DB/server khác, kiểm tra snapshot, chạy transaction, rollback khi không đạt guard/postcondition.
 5. **Kiểm chứng TEST**: số dòng LSX BTP thô tăng **1**, VT ToSX thêm **18 trực tiếp + 6 từ thô**, backup tăng tương ứng; dòng cũ không thay số lượng. `YCM/00110/26` từ **135 lên 142 dòng**, 17 mã cập nhật, 7 mã thêm. `c_nhucauvattu_ycmvt` thêm 7 dòng; 24 lượng yêu cầu đúng BOM và làm tròn ở cuối.
-6. **Đối chiếu kho và chứng từ trước/sau**: ba PVC, sáu PNKNB, `md_kho_giaodich` phải hoàn toàn không thay đổi. In lại LSX, bảng nhu cầu/yêu cầu mua trên TEST; đối chiếu mục tiêu nghiệp vụ khách.
+6. Chạy `HABITAT_001_2026_TEST_VERIFY.sql` với `@ExpectApplied=1` trên **cùng TEST DB**: các phép đếm và đối chiếu 24 dòng phải PASS. **Đối chiếu kho và chứng từ trước/sau**: ba PVC, sáu PNKNB, `md_kho_giaodich` phải hoàn toàn không thay đổi. Xuất và so sánh cả ID, trạng thái, số lượng; không suy ra an toàn chỉ từ số dòng bằng nhau. In lại LSX, bảng nhu cầu/yêu cầu mua trên TEST; đối chiếu mục tiêu nghiệp vụ khách.
 7. **Sau khi nghiệm thu TEST**, mới lập phương án triển khai production có backup, cửa sổ bảo trì, ghi log trước/sau, kèm kịch bản rollback; chạy lại preflight vì dữ liệu production có thể đã thay đổi.
+
+
+## Kiểm soát bổ sung trước khi APPLY TEST
+
+- Script cố định đúng **24 mã vật tư và số lượng đã xác minh ngày 01/12/2026**. Chỉ cần BOM khác danh sách/số lượng này là từ chối để tính lại, dù BOM ID và số dòng chưa đổi.
+- Chặn khi một trong 17 dòng nhu cầu đã có `sl_duyetmua` khác 0; hoặc dòng YCM đã liên kết `sapxep`, hoặc phiếu mua đã có kế hoạch mua.
+- Chặn nếu số lượng 17 dòng YCM hiện hữu không khớp nhu cầu trước sửa, khác đơn vị tính, hoặc phiếu YCM không còn đúng **135 dòng**. Không âm thầm ghi đè điều chỉnh mua thủ công.
+- Xác minh `c_kehoachdathang_id` thật sự thuộc đúng đơn HABITAT; từ chối BOM khác đã gắn ở đơn hàng/kế hoạch/LSX.
+- Trường `noigiaohang` là nơi giao hàng, **không gán BOM ID vào trường này**. Dòng BTP mới kế thừa giá trị nơi giao hàng từ dòng thành phẩm; BOM chỉ ghi vào `bomId`.
+- File `HABITAT_001_2026_TEST_VERIFY.sql` **chỉ đọc**: xuất trạng thái trước/sau và đối chiếu số dòng. Phải lưu kết quả chứng từ kho để so sánh độc lập; query phạm vi theo mã PO/LSX có thể không bắt được giao dịch có khóa tham chiếu khác, vì vậy không thay thế việc đối chiếu kho đầy đủ.
 
 ## Phạm vi và hạn chế
 
