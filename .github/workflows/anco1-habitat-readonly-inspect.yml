@@ -93,6 +93,68 @@ jobs:
           '@ | Set-Content -Encoding UTF8 "sql-inspect/product.sql"
           ./scripts/anco1_sql_readonly.ps1 -QueryFile "sql-inspect/order.sql" -OutputDirectory "sql-inspect/order"
           ./scripts/anco1_sql_readonly.ps1 -QueryFile "sql-inspect/product.sql" -OutputDirectory "sql-inspect/product"
+          @'
+          WITH target_order AS (
+           SELECT c_danhsachdathang_id FROM dbo.c_danhsachdathang WHERE so_po=N'001/HABITAT HOME DECOR-26'
+          ), target_plan AS (
+           SELECT c_kehoachdathang_id FROM dbo.c_kehoachdathang WHERE c_danhsachdathang_id IN (SELECT c_danhsachdathang_id FROM target_order)
+          ), target_lsx AS (
+           SELECT md_lenhsanxuat_id FROM dbo.md_lenhsanxuat WHERE c_kehoachdathang_id IN (SELECT c_kehoachdathang_id FROM target_plan) OR donhang_thamchieu LIKE N'%001/HABITAT HOME DECOR-26%'
+          )
+          SELECT TOP(150) kind, doc, status, reference, detail, created
+          FROM (
+           SELECT N'PRODUCT_VENDOR' AS kind,s.ma_sanpham AS doc,s.trangthai AS status,s.nhacungung AS reference,
+           CONCAT(N'vendorExists=',CASE WHEN v.md_doitackinhdoanh_id IS NULL THEN N'NO' ELSE N'YES' END,N' code=',COALESCE(v.ma_dtkd,N''),N' active=',COALESCE(CONVERT(nvarchar(10),v.hoatdong),N'?'),N' isncc=',COALESCE(CONVERT(nvarchar(10),v.isncc),N'?')) AS detail,
+           CONVERT(nvarchar(30),s.ngaycapnhat,120) AS created
+           FROM dbo.md_sanpham s LEFT JOIN dbo.md_doitackinhdoanh v ON v.md_doitackinhdoanh_id=s.nhacungung WHERE s.ma_sanpham=N'42-04600-CW-16'
+           UNION ALL
+           SELECT N'LSX_PARENT',x.sochungtu,x.md_trangthai_id,x.md_lenhsanxuat_id,CONCAT(N'DHPX=',x.md_dondathangphanxuong_id,N' check_dtvt=',COALESCE(CONVERT(nvarchar(10),x.check_dtvt),N'?')),CONVERT(nvarchar(30),x.ngaytao,120)
+           FROM dbo.md_lenhsanxuat x WHERE x.md_lenhsanxuat_id IN (SELECT md_lenhsanxuat_id FROM target_lsx)
+           UNION ALL
+           SELECT N'LSX_TEAM',x.md_lenhsanxuat_id,N'',x.md_lenhsanxuat_tosx_id,CONCAT(N'phieulayht=',COALESCE(x.phieulayht,N''),N' phieulayhttp=',COALESCE(x.phieulayhttp,N''),N' ton=',COALESCE(CONVERT(nvarchar(10),x.tinhhangton),N'?')),CONVERT(nvarchar(30),x.ngaytao,120)
+           FROM dbo.md_lenhsanxuat_tosx x WHERE x.md_lenhsanxuat_id IN (SELECT md_lenhsanxuat_id FROM target_lsx)
+           UNION ALL
+           SELECT N'LSX_MATERIAL',x.md_lenhsanxuat_id,N'',N'',CONCAT(N'rows=',COUNT_BIG(*),N' total_required=',SUM(ISNULL(x.soluong,0)),N' issued=',SUM(ISNULL(x.sl_daxuat,0))),N''
+           FROM dbo.md_lenhsanxuat_vattu x WHERE x.md_lenhsanxuat_id IN (SELECT md_lenhsanxuat_id FROM target_lsx) GROUP BY x.md_lenhsanxuat_id
+           UNION ALL
+           SELECT N'LSX_ROW_COUNTS',x.md_lenhsanxuat_id,N'',N'',CONCAT(N'rows=',COUNT_BIG(*),N' hasNCC=',SUM(CASE WHEN NULLIF(LTRIM(RTRIM(x.ncc)),N'') IS NOT NULL THEN 1 ELSE 0 END),N' hasBOM=',SUM(CASE WHEN NULLIF(LTRIM(RTRIM(x.bomId)),N'') IS NOT NULL THEN 1 ELSE 0 END)),N''
+           FROM dbo.md_lenhsanxuat_tosx_cdh x WHERE x.md_lenhsanxuat_id IN (SELECT md_lenhsanxuat_id FROM target_lsx) GROUP BY x.md_lenhsanxuat_id
+           UNION ALL
+           SELECT N'PRODUCT_BOM',s.ma_sanpham,b.ten_phienban,b.md_sanpham_bom_id,CONCAT(N'created=',CONVERT(nvarchar(30),b.ngaytao,120),N' rows=',(SELECT COUNT_BIG(*) FROM dbo.md_sanpham_bom_vattu v WHERE v.md_sanpham_bom_id=b.md_sanpham_bom_id)),CONVERT(nvarchar(30),b.ngay_hieuluc,120)
+           FROM dbo.md_sanpham_bom b JOIN dbo.md_sanpham s ON s.md_sanpham_id=b.md_sanpham_id WHERE s.ma_sanpham=N'42-04600-CW-16'
+          ) r ORDER BY kind,doc
+          '@ | Set-Content -Encoding UTF8 "sql-inspect/dependencies.sql"
+          @'
+          WITH target_lsx AS (
+           SELECT md_lenhsanxuat_id FROM dbo.md_lenhsanxuat WHERE donhang_thamchieu LIKE N'%001/HABITAT HOME DECOR-26%'
+          )
+          SELECT TOP(150) kind, doc, status, matches_order, other_reference, line_info
+          FROM (
+           SELECT N'INBOUND_NB' AS kind, n.sochungtu AS doc,n.trangthai AS status,
+           CONCAT(N'order=',CASE WHEN n.donhang_thamchieu LIKE N'%001/HABITAT HOME DECOR-26%' THEN N'Y' ELSE N'N' END,N' shared=',CASE WHEN n.donhang_thamchieu LIKE N'%,%' OR n.donhang_thamchieu LIKE N'% | %' THEN N'Y' ELSE N'N' END) AS matches_order,
+           CONCAT(N'lsxLink=',CASE WHEN n.md_lenhsanxuat_id IN (SELECT md_lenhsanxuat_id FROM target_lsx) THEN N'Y' ELSE N'N' END,N' stockRef=',CASE WHEN n.sctdathang LIKE N'%DSDH/2867/26%' THEN N'Y' ELSE N'N' END) AS other_reference,
+           CONCAT(N'lines=',(SELECT COUNT_BIG(*) FROM dbo.md_nhapkhonb_cdh d WHERE d.md_nhapkhonb_id=n.md_nhapkhonb_id),N' targetLines=',(SELECT COUNT_BIG(*) FROM dbo.md_nhapkhonb_cdh d JOIN dbo.md_sanpham s ON s.md_sanpham_id=d.md_sanpham_id WHERE d.md_nhapkhonb_id=n.md_nhapkhonb_id AND s.ma_sanpham=N'42-04600-CW-16'),N' qtyTarget=',(SELECT COALESCE(SUM(d.sl_nhap),0) FROM dbo.md_nhapkhonb_cdh d JOIN dbo.md_sanpham s ON s.md_sanpham_id=d.md_sanpham_id WHERE d.md_nhapkhonb_id=n.md_nhapkhonb_id AND s.ma_sanpham=N'42-04600-CW-16')) AS line_info
+           FROM dbo.md_nhapkhonb n WHERE n.donhang_thamchieu LIKE N'%001/HABITAT HOME DECOR-26%' OR n.sctdathang LIKE N'%DSDH/2867/26%' OR n.md_lenhsanxuat_id IN (SELECT md_lenhsanxuat_id FROM target_lsx)
+           UNION ALL
+           SELECT N'OUTBOUND_NB',n.sochungtu,n.trangthai,
+           CONCAT(N'order=',CASE WHEN n.donhang_thamchieu LIKE N'%001/HABITAT HOME DECOR-26%' THEN N'Y' ELSE N'N' END,N' shared=',CASE WHEN n.donhang_thamchieu LIKE N'%,%' OR n.donhang_thamchieu LIKE N'% | %' THEN N'Y' ELSE N'N' END),
+           CONCAT(N'lsxLink=',CASE WHEN n.md_lenhsanxuat_id IN (SELECT md_lenhsanxuat_id FROM target_lsx) THEN N'Y' ELSE N'N' END,N' stockRef=',CASE WHEN n.sctdathang LIKE N'%DSDH/2867/26%' THEN N'Y' ELSE N'N' END),
+           CONCAT(N'lines=',(SELECT COUNT_BIG(*) FROM dbo.md_xuatkhonb_cdh d WHERE d.md_xuatkhonb_id=n.md_xuatkhonb_id),N' targetLines=',(SELECT COUNT_BIG(*) FROM dbo.md_xuatkhonb_cdh d JOIN dbo.md_sanpham s ON s.md_sanpham_id=d.md_sanpham_id WHERE d.md_xuatkhonb_id=n.md_xuatkhonb_id AND s.ma_sanpham=N'42-04600-CW-16'))
+           FROM dbo.md_xuatkhonb n WHERE n.donhang_thamchieu LIKE N'%001/HABITAT HOME DECOR-26%' OR n.sctdathang LIKE N'%DSDH/2867/26%' OR n.chungtu_lenhsx LIKE N'%LSX/00385/26%' OR n.md_lenhsanxuat_id IN (SELECT md_lenhsanxuat_id FROM target_lsx)
+           UNION ALL
+           SELECT N'INBOUND_TON',n.sochungtu,n.trangthai,CONCAT(N'order=',CASE WHEN n.donhang_thamchieu LIKE N'%001/HABITAT HOME DECOR-26%' THEN N'Y' ELSE N'N' END),N'',CONCAT(N'lines=',(SELECT COUNT_BIG(*) FROM dbo.md_nhapkhoton_cdh d WHERE d.md_nhapkhoton_id=n.md_nhapkhoton_id))
+           FROM dbo.md_nhapkhoton n WHERE n.donhang_thamchieu LIKE N'%001/HABITAT HOME DECOR-26%' OR n.sctdathang LIKE N'%DSDH/2867/26%' OR n.md_lenhsanxuat_id IN (SELECT md_lenhsanxuat_id FROM target_lsx)
+           UNION ALL
+           SELECT N'INBOUND_PX',n.sochungtu,n.trangthai,CONCAT(N'order=',CASE WHEN n.donhang_thamchieu LIKE N'%001/HABITAT HOME DECOR-26%' THEN N'Y' ELSE N'N' END),N'',CONCAT(N'lines=',(SELECT COUNT_BIG(*) FROM dbo.md_nhapkho_px_dh d WHERE d.md_nhapkho_px_id=n.md_nhapkho_px_id))
+           FROM dbo.md_nhapkho_px n WHERE n.donhang_thamchieu LIKE N'%001/HABITAT HOME DECOR-26%' OR n.sctdathang LIKE N'%DSDH/2867/26%'
+          ) r ORDER BY kind,doc
+          '@ | Set-Content -Encoding UTF8 "sql-inspect/warehouse.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "sql-inspect/dependencies.sql" -OutputDirectory "sql-inspect/dependencies"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "sql-inspect/warehouse.sql" -OutputDirectory "sql-inspect/warehouse"
+          Write-Host "=== DEPENDENCIES ==="
+          Get-Content "sql-inspect/dependencies/result.csv" | Select-Object -First 160
+          Write-Host "=== WAREHOUSE ==="
+          Get-Content "sql-inspect/warehouse/result.csv" | Select-Object -First 160
           Write-Host "=== ORDER ==="
           Get-Content "sql-inspect/order/result.csv" | Select-Object -First 180
           Write-Host "=== PRODUCT ==="
