@@ -65,6 +65,11 @@ IF @OrderId IS NULL OR @LSXId IS NULL OR @RootId IS NULL
    OR @RawId IS NULL OR @GroupId IS NULL OR @RootGroupId IS NULL OR @RequestId IS NULL
    THROW 51001, 'Required HABITAT order, LSX, product, group, or draft purchase request is not found', 1;
 
+-- The planned data must belong to this exact order, never just share a hard-coded ID.
+IF NOT EXISTS (SELECT 1 FROM dbo.c_kehoachdathang
+               WHERE c_kehoachdathang_id=@PlanId AND c_danhsachdathang_id=@OrderId)
+   THROW 51042, 'Plan ID does not belong to the expected HABITAT order', 1;
+
 IF (SELECT COUNT_BIG(*) FROM dbo.c_dongdsdh WHERE c_danhsachdathang_id = @OrderId) <> 43
    THROW 51002, 'The source order no longer contains exactly 43 lines', 1;
 
@@ -290,6 +295,17 @@ IF EXISTS (
 IF (SELECT COUNT_BIG(*) FROM dbo.c_yeucaumuavt_cdh WHERE c_yeucaumuavt_id=@RequestId)<>135
     THROW 51040, 'Draft purchase request no longer has the expected 135 source rows', 1;
 
+-- Do not silently leave conflicting BOMs on the order/plan while patching the LSX.
+IF EXISTS (SELECT 1 FROM dbo.c_dongdsdh
+           WHERE c_danhsachdathang_id=@OrderId AND md_sanpham_id=@RootId
+             AND NULLIF(LTRIM(RTRIM(md_sanpham_bom_id)),N'') IS NOT NULL
+             AND md_sanpham_bom_id<>@RootBomId)
+   OR EXISTS (SELECT 1 FROM dbo.c_kehoachdathang_dhcpx_cdh
+              WHERE c_kehoachdathang_id=@PlanId AND md_sanpham_id=@RootId
+                AND NULLIF(LTRIM(RTRIM(md_sanpham_bom_id)),N'') IS NOT NULL
+                AND md_sanpham_bom_id<>@RootBomId)
+   THROW 51043, 'Order/plan already has a different BOM; do not overwrite implicitly', 1;
+
 IF EXISTS (SELECT 1 FROM dbo.md_lenhsanxuat_tosx_cdh
     WHERE md_lenhsanxuat_id=@LSXId AND md_sanpham_id=@RootId
       AND (NULLIF(LTRIM(RTRIM(bomId)),N'') IS NOT NULL AND bomId<>@RootBomId))
@@ -364,8 +380,7 @@ BEGIN TRY
       AND NULLIF(LTRIM(RTRIM(c.md_sanpham_bom_id)),N'') IS NULL;
 
     UPDATE c
-    SET bomId=CASE WHEN NULLIF(LTRIM(RTRIM(c.bomId)),N'') IS NULL THEN @RootBomId ELSE c.bomId END,
-        noigiaohang=CASE WHEN NULLIF(LTRIM(RTRIM(c.noigiaohang)),N'') IS NULL THEN @RootBomId ELSE c.noigiaohang END
+    SET bomId=CASE WHEN NULLIF(LTRIM(RTRIM(c.bomId)),N'') IS NULL THEN @RootBomId ELSE c.bomId END
     FROM dbo.md_lenhsanxuat_tosx_cdh c
     WHERE c.md_lenhsanxuat_id=@LSXId AND c.md_sanpham_id=@RootId;
 
@@ -380,7 +395,7 @@ BEGIN TRY
     SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),@LSXId,@GroupId,
        @RawId,raw.md_donvitinhsanpham_id,@RawCode,@RootCode,@RootCode,@RootCode,
        @Qty,@Qty,0,9998,root.phongbanId,raw.phongbanId,
-       @RawBomId,@RawBomId,1,GETDATE(),GETDATE(),
+       @RawBomId,existing.noigiaohang,1,GETDATE(),GETDATE(),
        existing.nguoitao,existing.vaitrotao,existing.bophantao,
        existing.value_nguoitao,existing.value_vaitrotao,existing.value_bophantao
     FROM dbo.md_lenhsanxuat_tosx_cdh existing
