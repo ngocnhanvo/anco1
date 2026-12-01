@@ -202,3 +202,50 @@ WHERE v.md_lenhsanxuat_id=@LSXId
  )
 GROUP BY v.sp1,v.sp2,v.sp3,sp.ma_sanpham,v.md_lenhsanxuat_tosx_id
 ORDER BY rows_count DESC,sp1;
+
+/* 11: See if missing direct product rows belong to OTHER LSX under the same order/plan. */
+SELECT h.md_lenhsanxuat_id,h.sochungtu,h.donhang_thamchieu,h.c_kehoachdathang_id,h.md_trangthai_id,
+       (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_cdh c WHERE c.md_lenhsanxuat_id=h.md_lenhsanxuat_id) AS cdh_rows
+FROM dbo.md_lenhsanxuat h
+WHERE h.donhang_thamchieu=@PO
+   OR h.c_kehoachdathang_id='bc3edf77e4e840cab3fb753f617fb117'
+ORDER BY h.sochungtu;
+
+/* 12: Product classification and supplier validity in the PO, split by direct LSX presence. */
+SELECT CASE WHEN EXISTS(SELECT 1 FROM dbo.md_lenhsanxuat_tosx_cdh c
+                       WHERE c.md_lenhsanxuat_id=@LSXId AND c.md_sanpham_id=p.md_sanpham_id)
+                 THEN 'IN_LSX' ELSE 'MISSING_DIRECT_LSX' END AS lsx_membership,
+       CASE WHEN p.sanpham IS NULL THEN 'NULL' WHEN p.sanpham=1 THEN 'TRUE' ELSE 'FALSE' END AS is_product,
+       CASE WHEN p.ban_thanhpham IS NULL THEN 'NULL' WHEN p.ban_thanhpham=1 THEN 'TRUE' ELSE 'FALSE' END AS is_semi,
+       CASE WHEN p.vattu IS NULL THEN 'NULL' WHEN p.vattu=1 THEN 'TRUE' ELSE 'FALSE' END AS is_material,
+       CASE WHEN p.muangoai IS NULL THEN 'NULL' WHEN p.muangoai=1 THEN 'TRUE' ELSE 'FALSE' END AS is_external,
+       COUNT_BIG(*) AS line_count
+FROM dbo.c_dongdsdh d JOIN dbo.md_sanpham p ON p.md_sanpham_id=d.md_sanpham_id
+WHERE d.c_danhsachdathang_id=@OrderId
+GROUP BY CASE WHEN EXISTS(SELECT 1 FROM dbo.md_lenhsanxuat_tosx_cdh c
+                         WHERE c.md_lenhsanxuat_id=@LSXId AND c.md_sanpham_id=p.md_sanpham_id)
+                  THEN 'IN_LSX' ELSE 'MISSING_DIRECT_LSX' END,
+         CASE WHEN p.sanpham IS NULL THEN 'NULL' WHEN p.sanpham=1 THEN 'TRUE' ELSE 'FALSE' END,
+         CASE WHEN p.ban_thanhpham IS NULL THEN 'NULL' WHEN p.ban_thanhpham=1 THEN 'TRUE' ELSE 'FALSE' END,
+         CASE WHEN p.vattu IS NULL THEN 'NULL' WHEN p.vattu=1 THEN 'TRUE' ELSE 'FALSE' END,
+         CASE WHEN p.muangoai IS NULL THEN 'NULL' WHEN p.muangoai=1 THEN 'TRUE' ELSE 'FALSE' END
+ORDER BY lsx_membership,line_count DESC;
+
+/* 13: Four missing rows have missing BOM/vendor vs whole plan and current supplier master. */
+SELECT p.ma_sanpham, d.md_sanpham_bom_id AS po_bom_id,
+    p.nhacungung AS master_vendor_id,
+    CASE WHEN NULLIF(LTRIM(RTRIM(p.nhacungung)),N'') IS NULL THEN 'NO_MASTER_VENDOR'
+         WHEN EXISTS(SELECT 1 FROM dbo.md_doitackinhdoanh x WHERE x.md_doitackinhdoanh_id=p.nhacungung)
+              THEN 'VALID_MASTER_VENDOR' ELSE 'ORPHAN_MASTER_VENDOR' END AS master_vendor_status,
+    CASE WHEN NULLIF(LTRIM(RTRIM(d.md_doitackinhdoanh_id)),N'') IS NULL THEN 'NO_PO_VENDOR'
+         WHEN EXISTS(SELECT 1 FROM dbo.md_doitackinhdoanh x WHERE x.md_doitackinhdoanh_id=d.md_doitackinhdoanh_id)
+              THEN 'VALID_PO_VENDOR' ELSE 'ORPHAN_PO_VENDOR' END AS po_vendor_status,
+    (SELECT COUNT_BIG(*) FROM dbo.md_sanpham_bom b WHERE b.md_sanpham_id=p.md_sanpham_id AND b.ngay_hieuluc<=GETDATE()) AS effective_bom_versions,
+    (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_cdh c
+      JOIN dbo.md_lenhsanxuat h ON h.md_lenhsanxuat_id=c.md_lenhsanxuat_id
+      WHERE (h.donhang_thamchieu=@PO OR h.c_kehoachdathang_id='bc3edf77e4e840cab3fb753f617fb117')
+        AND c.md_sanpham_id=p.md_sanpham_id) AS occurrences_in_all_order_lsx
+FROM dbo.c_dongdsdh d JOIN dbo.md_sanpham p ON p.md_sanpham_id=d.md_sanpham_id
+WHERE d.c_danhsachdathang_id=@OrderId AND NOT EXISTS
+ (SELECT 1 FROM dbo.md_lenhsanxuat_tosx_cdh c WHERE c.md_lenhsanxuat_id=@LSXId AND c.md_sanpham_id=p.md_sanpham_id)
+ORDER BY p.ma_sanpham;
