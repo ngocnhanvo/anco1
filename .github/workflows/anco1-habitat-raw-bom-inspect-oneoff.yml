@@ -24,86 +24,81 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path audit | Out-Null
           @'
-          SELECT ma_sanpham,md_sanpham_id,trangthai,nhacungung,phongbanId,md_to_id,md_phanxuong_id,noigiaohang,vattu,sanpham,ban_thanhpham,muangoai,md_donvitinhsanpham_id
-           FROM dbo.md_sanpham WHERE ma_sanpham IN (N'42-04600-CW-16',N'42-04600-CW',N'49-50807-TP-TRA',N'49-50907-TP-TRA',N'49-59800-CP-TRA')
-           ORDER BY ma_sanpham
-          '@ | Set-Content -Encoding UTF8 "audit/products.sql"
-          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/products.sql" -OutputDirectory "audit/products"
-          Write-Host "=== RESULT-PRODUCTS ==="
-          Get-Content "audit/products/result.csv" | Select-Object -First 180
-          @'
-          SELECT b.md_sanpham_bom_id,b.ten_phienban,b.trangthai,b.ngay_hieuluc,b.ngaytao,b.soluong AS bom_qty,
-           p.ma_sanpham AS product_code, v.md_sanpham_id AS raw_id, raw.ma_sanpham AS raw_code, v.soluong AS raw_qty, v.lavt, v.tam
+          SELECT b.ten_phienban,p.ma_sanpham AS parent_code,
+           parent.ma_sanpham AS selected_for_code,
+           v.sanphamId,v.md_sanpham_id AS child_id,child.ma_sanpham AS child_code,
+           v.soluong,v.lavt,v.hoatdong
            FROM dbo.md_sanpham p
            JOIN dbo.md_sanpham_bom b ON b.md_sanpham_id=p.md_sanpham_id
            LEFT JOIN dbo.md_sanpham_bom_vattu v ON v.md_sanpham_bom_id=b.md_sanpham_bom_id
-           LEFT JOIN dbo.md_sanpham raw ON raw.md_sanpham_id=v.md_sanpham_id
-           WHERE p.ma_sanpham IN (N'42-04600-CW-16',N'42-04600-CW')
-           ORDER BY p.ma_sanpham,b.ngaytao DESC,raw.ma_sanpham
-          '@ | Set-Content -Encoding UTF8 "audit/bom.sql"
-          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/bom.sql" -OutputDirectory "audit/bom"
-          Write-Host "=== RESULT-BOM ==="
-          Get-Content "audit/bom/result.csv" | Select-Object -First 180
+           LEFT JOIN dbo.md_sanpham child ON child.md_sanpham_id=v.md_sanpham_id
+           LEFT JOIN dbo.md_sanpham parent ON parent.md_sanpham_id=v.sanphamId
+           WHERE p.ma_sanpham IN (N'42-04600-CW-16',N'42-04600-CW') AND b.ngay_hieuluc=N'2026-11-20'
+           ORDER BY p.ma_sanpham,child.ma_sanpham
+          '@ | Set-Content -Encoding UTF8 "audit/bom-fields.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/bom-fields.sql" -OutputDirectory "audit/bom-fields"
+          Write-Host "=== RESULT-BOM-FIELDS ==="
+          Get-Content "audit/bom-fields/result.csv" | Select-Object -First 140
           @'
-          SELECT l.sochungtu,l.md_lenhsanxuat_id,l.c_kehoachdathang_id,l.md_dondathangphanxuong_id,l.donhang_thamchieu,l.md_trangthai_id,l.ngaytao,l.ngayhoanthanh
-           FROM dbo.md_lenhsanxuat l
-           WHERE l.donhang_thamchieu=N'001/HABITAT HOME DECOR-26' OR l.sochungtu IN (N'LSX/00385/26',N'LSX/00838/26')
-           ORDER BY l.sochungtu
-          '@ | Set-Content -Encoding UTF8 "audit/lsx.sql"
-          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/lsx.sql" -OutputDirectory "audit/lsx"
-          Write-Host "=== RESULT-LSX ==="
-          Get-Content "audit/lsx/result.csv" | Select-Object -First 180
+          SELECT g.md_lenhsanxuat_tosx_id,g.stt,g.xuongChinh,g.xuongPhu,g.phieulayht,g.phieulayhttp,g.tinhhangton,g.tinhhangtontp,
+           COUNT(c.md_lenhsanxuat_tosx_cdh_id) AS lsx_lines,
+           SUM(CASE WHEN sp.ma_sanpham=N'42-04600-CW' THEN 1 ELSE 0 END) AS raw_42_lines,
+           SUM(CASE WHEN sp.ma_sanpham=N'42-04600-CW-16' THEN 1 ELSE 0 END) AS finished_42_lines
+           FROM dbo.md_lenhsanxuat l JOIN dbo.md_lenhsanxuat_tosx g ON g.md_lenhsanxuat_id=l.md_lenhsanxuat_id
+           LEFT JOIN dbo.md_lenhsanxuat_tosx_cdh c ON c.md_lenhsanxuat_tosx_id=g.md_lenhsanxuat_tosx_id
+           LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=c.md_sanpham_id
+           WHERE l.sochungtu=N'LSX/00385/26'
+           GROUP BY g.md_lenhsanxuat_tosx_id,g.stt,g.xuongChinh,g.xuongPhu,g.phieulayht,g.phieulayhttp,g.tinhhangton,g.tinhhangtontp
+           ORDER BY g.stt
+          '@ | Set-Content -Encoding UTF8 "audit/lsx-groups.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/lsx-groups.sql" -OutputDirectory "audit/lsx-groups"
+          Write-Host "=== RESULT-LSX-GROUPS ==="
+          Get-Content "audit/lsx-groups/result.csv" | Select-Object -First 140
           @'
-          SELECT TOP(100) lsx.sochungtu,l.md_lenhsanxuat_tosx_id,sp.ma_sanpham,l.md_sanpham_id,l.sl_dat,l.sl_chiato,l.sl_tinhvattu,l.bomId,l.ncc,l.noigiaohang,l.macuoi
-           FROM dbo.md_lenhsanxuat_tosx_cdh l
-           JOIN dbo.md_lenhsanxuat lsx ON lsx.md_lenhsanxuat_id=l.md_lenhsanxuat_id
-           LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=l.md_sanpham_id
-           WHERE (lsx.donhang_thamchieu=N'001/HABITAT HOME DECOR-26' OR lsx.sochungtu IN (N'LSX/00385/26',N'LSX/00838/26'))
-           AND (sp.ma_sanpham IN (N'42-04600-CW-16',N'42-04600-CW',N'49-50807-TP-TRA',N'49-50907-TP-TRA',N'49-59800-CP-TRA') OR l.macuoi LIKE N'42-04600%')
-           ORDER BY lsx.sochungtu,sp.ma_sanpham
-          '@ | Set-Content -Encoding UTF8 "audit/lsx-lines.sql"
-          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/lsx-lines.sql" -OutputDirectory "audit/lsx-lines"
-          Write-Host "=== RESULT-LSX-LINES ==="
-          Get-Content "audit/lsx-lines/result.csv" | Select-Object -First 180
-          @'
-          SELECT TOP(120) k.c_kehoachdathang_id,k.sodonhang,p.ma_sanpham,p.md_sanpham_id,c.c_kehoachdathang_dhcpx_id,c.soluong,c.md_sanpham_bom_id
-           FROM dbo.c_kehoachdathang k JOIN dbo.c_kehoachdathang_dhcpx_cdh c ON c.c_kehoachdathang_id=k.c_kehoachdathang_id
-           JOIN dbo.md_sanpham p ON p.md_sanpham_id=c.md_sanpham_id
-           WHERE k.sodonhang=N'DSDH/2867/26' AND p.ma_sanpham IN (N'42-04600-CW-16',N'42-04600-CW')
-           ORDER BY p.ma_sanpham
-          '@ | Set-Content -Encoding UTF8 "audit/plan-items.sql"
-          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/plan-items.sql" -OutputDirectory "audit/plan-items"
-          Write-Host "=== RESULT-PLAN-ITEMS ==="
-          Get-Content "audit/plan-items/result.csv" | Select-Object -First 180
-          @'
-          SELECT TOP(160) k.c_kehoachdathang_id,k.sodonhang,sp.ma_sanpham,v.md_sanpham_id,v.c_kehoachdathang_dhcpx_id,v.soluong,v.sl_hanngach,v.sl_duyetmua
-           FROM dbo.c_kehoachdathang k JOIN dbo.c_kehoachdathang_dhcpx_vattu v ON v.c_kehoachdathang_id=k.c_kehoachdathang_id
+          SELECT TOP(180) sp.ma_sanpham AS material_code,v.md_lenhsanxuat_tosx_id,v.soluong,v.sl_hanngach,v.sl_giamhanngach,v.vattu,v.laVT,v.bantp,v.sp1,v.sp2,v.sp3
+           FROM dbo.md_lenhsanxuat_tosx_vattu v
+           JOIN dbo.md_lenhsanxuat l ON l.md_lenhsanxuat_id=v.md_lenhsanxuat_id
            LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=v.md_sanpham_id
-           WHERE k.sodonhang=N'DSDH/2867/26'
+           WHERE l.sochungtu=N'LSX/00385/26'
+           AND sp.ma_sanpham IN (N'001-116',N'001-153',N'001-157',N'001-178',N'003-048',N'003-365',N'42-04600-CW')
            ORDER BY sp.ma_sanpham
-          '@ | Set-Content -Encoding UTF8 "audit/plan-materials.sql"
-          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/plan-materials.sql" -OutputDirectory "audit/plan-materials"
-          Write-Host "=== RESULT-PLAN-MATERIALS ==="
-          Get-Content "audit/plan-materials/result.csv" | Select-Object -First 180
+          '@ | Set-Content -Encoding UTF8 "audit/lsx-to-material.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/lsx-to-material.sql" -OutputDirectory "audit/lsx-to-material"
+          Write-Host "=== RESULT-LSX-TO-MATERIAL ==="
+          Get-Content "audit/lsx-to-material/result.csv" | Select-Object -First 140
           @'
-          SELECT TOP(120) lsx.sochungtu,sp.ma_sanpham,v.md_lenhsanxuat_tosx_id,v.soluong,v.sl_daxuat,v.bosung
-           FROM dbo.md_lenhsanxuat_vattu v
-           JOIN dbo.md_lenhsanxuat lsx ON lsx.md_lenhsanxuat_id=v.md_lenhsanxuat_id
-           LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=v.md_sanpham_id
-           WHERE lsx.donhang_thamchieu=N'001/HABITAT HOME DECOR-26' OR lsx.sochungtu=N'LSX/00838/26'
-           ORDER BY lsx.sochungtu,sp.ma_sanpham
-          '@ | Set-Content -Encoding UTF8 "audit/lsx-materials.sql"
-          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/lsx-materials.sql" -OutputDirectory "audit/lsx-materials"
-          Write-Host "=== RESULT-LSX-MATERIALS ==="
-          Get-Content "audit/lsx-materials/result.csv" | Select-Object -First 180
-          @'
-          SELECT TOP(70) d.so_po,d.sochungtu,sp.ma_sanpham,l.sl_dathang,l.sl_conlai,l.md_doitackinhdoanh_id AS order_line_vendor,sp.nhacungung AS product_vendor
-           FROM dbo.c_danhsachdathang d
-           JOIN dbo.c_dongdsdh l ON l.c_danhsachdathang_id=d.c_danhsachdathang_id
-           JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=l.md_sanpham_id
-           WHERE d.so_po=N'001/HABITAT HOME DECOR-26'
+          SELECT TOP(100) req.c_nhucauvattu_id,req.ngayyeucau,req.hoatdong,
+           bind.md_lenhsanxuat_id,bind.md_dondathangphanxuong_id,bind.c_kehoachdathang_id,
+           sp.ma_sanpham AS needed_code,li.soluong
+           FROM dbo.c_nhucauvattu_dhpx bind
+           JOIN dbo.c_nhucauvattu req ON req.c_nhucauvattu_id=bind.c_nhucauvattu_id
+           LEFT JOIN dbo.c_nhucauvattu_ddhpx li ON li.c_nhucauvattu_id=req.c_nhucauvattu_id
+           LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=li.md_sanpham_id
+           WHERE bind.md_lenhsanxuat_id=N'd1a393e0e71741398e078698ce2b4b5f'
+           OR bind.c_kehoachdathang_id=N'bc3edf77e4e840cab3fb753f617fb117'
            ORDER BY sp.ma_sanpham
-          '@ | Set-Content -Encoding UTF8 "audit/order-line.sql"
-          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/order-line.sql" -OutputDirectory "audit/order-line"
-          Write-Host "=== RESULT-ORDER-LINE ==="
-          Get-Content "audit/order-line/result.csv" | Select-Object -First 180
+          '@ | Set-Content -Encoding UTF8 "audit/need.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/need.sql" -OutputDirectory "audit/need"
+          Write-Host "=== RESULT-NEED ==="
+          Get-Content "audit/need/result.csv" | Select-Object -First 140
+          @'
+          SELECT TOP(130) sp.ma_sanpham AS material_code,li.soluong,req.ten_nhucau,req.ngayyeucau
+           FROM dbo.c_nhucauvattu_dhpx bind
+           JOIN dbo.c_nhucauvattu req ON req.c_nhucauvattu_id=bind.c_nhucauvattu_id
+           JOIN dbo.c_nhucauvattu_ddhpx li ON li.c_nhucauvattu_id=req.c_nhucauvattu_id
+           JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=li.md_sanpham_id
+           WHERE bind.md_lenhsanxuat_id=N'd1a393e0e71741398e078698ce2b4b5f'
+           AND sp.ma_sanpham IN (N'001-116',N'001-153',N'001-157',N'001-178',N'003-048',N'003-365',N'42-04600-CW')
+           ORDER BY sp.ma_sanpham
+          '@ | Set-Content -Encoding UTF8 "audit/existing-material-needed.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/existing-material-needed.sql" -OutputDirectory "audit/existing-material-needed"
+          Write-Host "=== RESULT-EXISTING-MATERIAL-NEEDED ==="
+          Get-Content "audit/existing-material-needed/result.csv" | Select-Object -First 140
+          @'
+          SELECT l.ma_sanpham,l.nhacungung,CASE WHEN d.md_doitackinhdoanh_id IS NULL THEN N'MISSING' ELSE N'VALID' END AS ncc_status
+           FROM dbo.md_sanpham l LEFT JOIN dbo.md_doitackinhdoanh d ON d.md_doitackinhdoanh_id=l.nhacungung
+           WHERE l.ma_sanpham IN (N'42-04600-CW-16',N'42-04600-CW')
+          '@ | Set-Content -Encoding UTF8 "audit/raw-orders.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/raw-orders.sql" -OutputDirectory "audit/raw-orders"
+          Write-Host "=== RESULT-RAW-ORDERS ==="
+          Get-Content "audit/raw-orders/result.csv" | Select-Object -First 140
