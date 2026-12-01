@@ -68,7 +68,7 @@ jobs:
             (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_cdh WHERE lsxCT=N'LSX/00838/26') AS rows_00838,
             (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_cdh WHERE lsxCT=N'LSX/00839/26') AS rows_00839,
             (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_vattu WHERE md_lenhsanxuat_id=(SELECT md_lenhsanxuat_id FROM dbo.md_lenhsanxuat WHERE sochungtu=N'LSX/00385/26')) AS vt,
-            (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_vattuBackup WHERE md_lenhsanxuat_id=(SELECT md_lenhsanxuat_id FROM dbo.md_lenhsanxuat WHERE sochungtu=N'LSX/00385/26')) AS backup,
+            (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_vattuBackup WHERE md_lenhsanxuat_id=(SELECT md_lenhsanxuat_id FROM dbo.md_lenhsanxuat WHERE sochungtu=N'LSX/00385/26')) AS backup_rows,
             (SELECT COUNT_BIG(*) FROM dbo.c_yeucaumuavt_cdh WHERE c_yeucaumuavt_id IN (SELECT c_yeucaumuavt_id FROM dbo.c_yeucaumuavt WHERE sochungtu=N'YCM/00110/26')) AS ycm
           '@
             $r=$cmd.ExecuteReader()
@@ -77,7 +77,7 @@ jobs:
               $a=[long]$r['rows_00838']
               $z=[long]$r['rows_00839']
               $vt=[long]$r['vt']
-              $bk=[long]$r['backup']
+              $bk=[long]$r['backup_rows']
               $ycm=[long]$r['ycm']
               if($a -ne 7 -or $z -ne 7 -or $vt -ne 390 -or $bk -ne 390 -or $ycm -ne 142){throw 'Postcommit row count mismatch'}
               Write-Host "PASS: 00838=$a, 00839=$z, VT=$vt, Backup=$bk, YCM=$ycm"
