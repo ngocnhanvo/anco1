@@ -151,6 +151,68 @@ jobs:
           '@ | Set-Content -Encoding UTF8 "sql-inspect/warehouse.sql"
           ./scripts/anco1_sql_readonly.ps1 -QueryFile "sql-inspect/dependencies.sql" -OutputDirectory "sql-inspect/dependencies"
           ./scripts/anco1_sql_readonly.ps1 -QueryFile "sql-inspect/warehouse.sql" -OutputDirectory "sql-inspect/warehouse"
+          @'
+          WITH od AS (
+           SELECT c_danhsachdathang_id,sochungtu,so_po,trangthai FROM dbo.c_danhsachdathang WHERE so_po=N'001/HABITAT HOME DECOR-26'
+          ),kh AS (
+           SELECT c_kehoachdathang_id FROM dbo.c_kehoachdathang WHERE c_danhsachdathang_id IN (SELECT c_danhsachdathang_id FROM od)
+          )
+          SELECT TOP (100) kind,product,doc,qty,reference,reference_exists
+          FROM (
+           SELECT N'ORDER_PRODUCT' AS kind,sp.ma_sanpham AS product,d.c_danhsachdathang_id AS doc,
+           CONVERT(nvarchar(35),d.sl_dathang) AS qty,CONCAT(N'vendor=',COALESCE(d.md_doitackinhdoanh_id,N''),N' bom=',COALESCE(d.md_sanpham_bom_id,N'')) AS reference,
+           CASE WHEN d.md_doitackinhdoanh_id IS NULL THEN N'NOT_SPECIFIED' WHEN v.md_doitackinhdoanh_id IS NULL THEN N'MISSING' ELSE N'VALID' END AS reference_exists
+           FROM dbo.c_dongdsdh d LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=d.md_sanpham_id
+           LEFT JOIN dbo.md_doitackinhdoanh v ON v.md_doitackinhdoanh_id=d.md_doitackinhdoanh_id
+           WHERE d.c_danhsachdathang_id IN (SELECT c_danhsachdathang_id FROM od)
+           UNION ALL
+           SELECT N'PLAN_LINE',sp.ma_sanpham,d.c_kehoachdathang_id,CONVERT(nvarchar(35),d.sl_candat),CONCAT(N'vendor=',COALESCE(d.md_doitackinhdoanh_id,N'')),CASE WHEN d.md_doitackinhdoanh_id IS NULL THEN N'NOT_SPECIFIED' WHEN v.md_doitackinhdoanh_id IS NULL THEN N'MISSING' ELSE N'VALID' END
+           FROM dbo.c_kehoachdathang_cdhcd d LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=d.md_sanpham_id
+           LEFT JOIN dbo.md_doitackinhdoanh v ON v.md_doitackinhdoanh_id=d.md_doitackinhdoanh_id
+           WHERE d.c_kehoachdathang_id IN (SELECT c_kehoachdathang_id FROM kh)
+           UNION ALL
+           SELECT N'PLAN_PX',sp.ma_sanpham,d.c_kehoachdathang_id,CONVERT(nvarchar(35),d.soluong),CONCAT(N'bom=',COALESCE(d.md_sanpham_bom_id,N'')),CASE WHEN d.md_sanpham_bom_id IS NULL THEN N'NO_BOM_LINK' WHEN b.md_sanpham_bom_id IS NULL THEN N'BAD_BOM_LINK' ELSE N'VALID_BOM_LINK' END
+           FROM dbo.c_kehoachdathang_dhcpx_cdh d LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=d.md_sanpham_id
+           LEFT JOIN dbo.md_sanpham_bom b ON b.md_sanpham_bom_id=d.md_sanpham_bom_id WHERE d.c_kehoachdathang_id IN (SELECT c_kehoachdathang_id FROM kh)
+           UNION ALL
+           SELECT N'ORDER_COUNT',N'',o.sochungtu,CONVERT(nvarchar(35),(SELECT COUNT_BIG(*) FROM dbo.c_dongdsdh d WHERE d.c_danhsachdathang_id=o.c_danhsachdathang_id)),N'all order lines',N'' FROM od o
+           UNION ALL
+           SELECT N'PLAN_COUNT',N'',k.c_kehoachdathang_id,CONVERT(nvarchar(35),(SELECT COUNT_BIG(*) FROM dbo.c_kehoachdathang_cdhcd d WHERE d.c_kehoachdathang_id=k.c_kehoachdathang_id)),N'all plan lines',N'' FROM kh k
+          ) r
+          WHERE product=N'42-04600-CW-16' OR kind LIKE N'%COUNT'
+          ORDER BY kind,product
+          '@ | Set-Content -Encoding UTF8 "sql-inspect/history.sql"
+          @'
+          WITH pvcs AS (
+           SELECT * FROM dbo.md_vanchuyennoibo WHERE sochungtu IN (N'PVC/01270/26',N'PVC/01271/26',N'PVC/01301/26')
+          )
+          SELECT TOP(120) kind,doc,status,reference,detail,related
+          FROM (
+           SELECT N'PVC_HEADER' AS kind,p.sochungtu AS doc,p.md_trangthai_id AS status,p.md_vanchuyennoibo_id AS reference,
+           CONCAT(N'lsx=',CASE WHEN p.chungtu_lenhsx LIKE N'%LSX/00385/26%' THEN N'Y' ELSE N'N' END,N' order=',CASE WHEN p.donhang_thamchieu LIKE N'%001/HABITAT HOME DECOR-26%' THEN N'Y' ELSE N'N' END,N' team=',COALESCE(p.md_lenhsanxuat_tosx_id,N'')) AS detail,
+           CONVERT(nvarchar(30),p.ngayhieuluc,120) AS related
+           FROM pvcs p
+           UNION ALL
+           SELECT N'PVC_DETAIL',p.sochungtu,N'',sp.ma_sanpham,CONCAT(N'qty=',CONVERT(nvarchar(35),d.soluong_dichchuyen),N' done=',CONVERT(nvarchar(35),d.soluong_dachuyen)),d.lsxId
+           FROM dbo.md_vanchuyennoibo_cdvc d JOIN pvcs p ON p.md_vanchuyennoibo_id=d.md_vanchuyennoibo_id LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=d.md_sanpham_id
+           UNION ALL
+           SELECT N'PVC_LAYTON',p.sochungtu,N'',sp.ma_sanpham,CONCAT(N'qty=',CONVERT(nvarchar(35),d.soluong_layton),N' taken=',CONVERT(nvarchar(35),d.sldalay)),d.lsx
+           FROM dbo.md_vanchuyennoibo_dalayton d JOIN pvcs p ON p.md_vanchuyennoibo_id=d.md_vanchuyennoibo_id LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=d.md_sanpham_id
+           UNION ALL
+           SELECT N'STOCK_GIAODICH',g.lsx,N'',sp.ma_sanpham,CONCAT(N'move=',CONVERT(nvarchar(35),g.soluong_dichchuyen),N' type=',COALESCE(g.kieuchuyen,N'')),g.dongvanchuyen
+           FROM dbo.md_kho_giaodich g LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=g.md_sanpham_id
+           WHERE g.lsx LIKE N'%LSX/00385/26%' OR g.donhang LIKE N'%001/HABITAT HOME DECOR-26%' OR g.dongvanchuyen IN (SELECT md_vanchuyennoibo_id FROM pvcs)
+           UNION ALL
+           SELECT N'QUOTA_HEADER',h.sochungtu,h.trangthai,h.md_hanngach_id,CONVERT(nvarchar(30),h.ngayhieuluc,120),N''
+           FROM dbo.md_hanngach h WHERE h.c_danhsachdathang_id IN (SELECT c_danhsachdathang_id FROM dbo.c_danhsachdathang WHERE so_po=N'001/HABITAT HOME DECOR-26')
+          ) r ORDER BY kind,doc
+          '@ | Set-Content -Encoding UTF8 "sql-inspect/pvc.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "sql-inspect/history.sql" -OutputDirectory "sql-inspect/history"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "sql-inspect/pvc.sql" -OutputDirectory "sql-inspect/pvc"
+          Write-Host "=== HISTORY ==="
+          Get-Content "sql-inspect/history/result.csv" | Select-Object -First 100
+          Write-Host "=== PVC ==="
+          Get-Content "sql-inspect/pvc/result.csv" | Select-Object -First 150
           Write-Host "=== DEPENDENCIES ==="
           Get-Content "sql-inspect/dependencies/result.csv" | Select-Object -First 160
           Write-Host "=== WAREHOUSE ==="
