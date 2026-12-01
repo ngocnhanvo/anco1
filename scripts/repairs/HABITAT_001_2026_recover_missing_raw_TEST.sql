@@ -1,0 +1,272 @@
+/*
+HABITAT 001/HABITAT HOME DECOR-26 - surgical TEST-only recovery
+Scope: Missing raw 42-04600-CW from 42-04600-CW-16 (20 units) and its six material demands.
+Based on read-only SQL inspection, 2026-12-01.
+
+IMPORTANT
+ - DO NOT run on ANCO1 production. Confirm a separately restored TEST DB and server.
+ - Default @Apply = 0 reports intended changes without writing.
+ - @Apply = 1 requires explicit DB name, SQL Server name, and @ConfirmTestOnly = 1.
+ - No stock transactions, PVC/PNKNB, existing production quantities, approved purchase plans,
+   or unrelated products are deleted or reset.
+ - This patches the old LSX and an existing draft YCM. It is NOT the order-cloning operation.
+ - Run once on the test copy only. Re-running after application intentionally aborts.
+*/
+SET NOCOUNT ON;
+SET XACT_ABORT ON;
+
+DECLARE @Apply bit = 0;
+DECLARE @ConfirmTestOnly bit = 0;
+DECLARE @ExpectedTestDatabase sysname = N'REPLACE_WITH_TEST_DB_NAME';
+DECLARE @ExpectedTestSqlServer sysname = N'REPLACE_WITH_TEST_SQL_SERVER_NAME';
+
+DECLARE @PO nvarchar(150) = N'001/HABITAT HOME DECOR-26';
+DECLARE @LSXNo nvarchar(60) = N'LSX/00385/26';
+DECLARE @RootCode nvarchar(80) = N'42-04600-CW-16';
+DECLARE @RawCode nvarchar(80) = N'42-04600-CW';
+DECLARE @Qty decimal(18,5) = 20.00000;
+DECLARE @PlanId varchar(32) = 'bc3edf77e4e840cab3fb753f617fb117';
+DECLARE @NeedId varchar(32) = '4f4bf1332fd44dd2911ee10324138240';
+DECLARE @RequestNo nvarchar(60) = N'YCM/00110/26';
+DECLARE @RootBomId varchar(32) = '9A6AA69298D744469182ECF27DB48879';
+DECLARE @RawBomId varchar(32) = 'DF2966792368444FBB44F97972AEF2E4';
+
+DECLARE @OrderId varchar(32), @LSXId varchar(32), @RootId varchar(32),
+        @RawId varchar(32), @GroupId varchar(32), @RequestId varchar(32);
+
+SELECT @OrderId = c_danhsachdathang_id
+FROM dbo.c_danhsachdathang WHERE so_po = @PO AND trangthai = N'HIEULUC';
+SELECT @LSXId = md_lenhsanxuat_id
+FROM dbo.md_lenhsanxuat WHERE sochungtu = @LSXNo AND donhang_thamchieu = @PO;
+SELECT @RootId = md_sanpham_id FROM dbo.md_sanpham WHERE ma_sanpham = @RootCode;
+SELECT @RawId = md_sanpham_id FROM dbo.md_sanpham WHERE ma_sanpham = @RawCode;
+SELECT @GroupId = g.md_lenhsanxuat_tosx_id
+FROM dbo.md_lenhsanxuat_tosx AS g
+JOIN dbo.md_sanpham AS root ON root.md_sanpham_id = @RootId
+JOIN dbo.md_sanpham AS raw ON raw.md_sanpham_id = @RawId
+WHERE g.md_lenhsanxuat_id = @LSXId
+  AND g.xuongChinh = root.phongbanId
+  AND g.xuongPhu = raw.phongbanId
+  AND g.stt = 9998;
+SELECT @RequestId = c_yeucaumuavt_id
+FROM dbo.c_yeucaumuavt WHERE sochungtu = @RequestNo AND c_nhucauvattu_id = @NeedId
+  AND md_trangthai_id = N'SOANTHAO'
+  AND NULLIF(LTRIM(RTRIM(c_kehoachmuavt_id)),N'') IS NULL;
+
+IF @OrderId IS NULL OR @LSXId IS NULL OR @RootId IS NULL
+   OR @RawId IS NULL OR @GroupId IS NULL OR @RequestId IS NULL
+   THROW 51001, 'Required HABITAT order, LSX, product, group, or draft purchase request is not found', 1;
+
+IF (SELECT COUNT_BIG(*) FROM dbo.c_dongdsdh WHERE c_danhsachdathang_id = @OrderId) <> 43
+   THROW 51002, 'The source order no longer contains exactly 43 lines', 1;
+
+IF (SELECT COUNT_BIG(*) FROM dbo.c_dongdsdh
+    WHERE c_danhsachdathang_id = @OrderId AND md_sanpham_id = @RootId AND sl_dathang = @Qty) <> 1
+   THROW 51003, 'Expected one 20-unit 42-04600-CW-16 line', 1;
+
+IF (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_cdh
+    WHERE md_lenhsanxuat_id = @LSXId AND md_sanpham_id = @RootId AND sl_dat = @Qty) <> 1
+   THROW 51004, 'Expected one 20-unit finished-product LSX line', 1;
+
+IF EXISTS (SELECT 1 FROM dbo.md_lenhsanxuat_tosx_cdh
+    WHERE md_lenhsanxuat_id = @LSXId AND md_sanpham_id = @RawId)
+   THROW 51005, 'The raw product already exists in the LSX; do not double-insert', 1;
+
+IF NOT EXISTS (SELECT 1 FROM dbo.md_sanpham_bom
+    WHERE md_sanpham_bom_id = @RootBomId AND md_sanpham_id = @RootId
+      AND ngay_hieuluc <= GETDATE())
+   THROW 51006, 'Expected finished-product BOM is not effective or has changed', 1;
+
+IF NOT EXISTS (SELECT 1 FROM dbo.md_sanpham_bom
+    WHERE md_sanpham_bom_id = @RawBomId AND md_sanpham_id = @RawId
+      AND ngay_hieuluc <= GETDATE())
+   THROW 51007, 'Expected raw-product BOM is not effective or has changed', 1;
+
+IF (SELECT COUNT_BIG(*) FROM dbo.md_sanpham_bom_vattu
+    WHERE md_sanpham_bom_id = @RootBomId AND sanphamId = @RootId
+      AND md_sanpham_id = @RawId AND soluong = 1) <> 1
+   THROW 51008, 'Finished-product BOM no longer requires exactly one raw unit', 1;
+
+IF EXISTS (SELECT 1 FROM dbo.md_lenhsanxuat_tosx_vattu
+    WHERE md_lenhsanxuat_id = @LSXId AND sp1 = @RawCode AND sp2 = @RootCode)
+   THROW 51009, 'Raw-product material expansion already exists; stop to avoid duplicates', 1;
+
+DECLARE @Materials table (
+    md_sanpham_id varchar(32) NOT NULL PRIMARY KEY,
+    material_code nvarchar(80) NOT NULL,
+    md_donvitinhsanpham_id varchar(32),
+    unit_qty decimal(18,5) NOT NULL,
+    additional_qty decimal(18,5) NOT NULL
+);
+
+INSERT INTO @Materials (md_sanpham_id,material_code,md_donvitinhsanpham_id,unit_qty,additional_qty)
+SELECT bv.md_sanpham_id, sp.ma_sanpham,bv.md_donvitinhsanpham_id,
+       CAST(bv.soluong AS decimal(18,5)),
+       CAST(bv.soluong * @Qty AS decimal(18,5))
+FROM dbo.md_sanpham_bom_vattu bv
+JOIN dbo.md_sanpham sp ON sp.md_sanpham_id = bv.md_sanpham_id
+WHERE bv.md_sanpham_bom_id = @RawBomId AND bv.sanphamId = @RawId
+  AND bv.soluong > 0 AND sp.vattu = 1 AND ISNULL(sp.ban_thanhpham,0)=0;
+
+IF (SELECT COUNT(*) FROM @Materials) <> 6
+   THROW 51010, 'Expected exactly six normal raw materials', 1;
+
+IF EXISTS (SELECT 1 FROM @Materials m
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.c_nhucauvattu_ycmvt n
+                      WHERE n.c_nhucauvattu_id = @NeedId AND n.md_sanpham_id=m.md_sanpham_id))
+   THROW 51011, 'At least one of six material demand rows is absent; requires separate handling', 1;
+
+IF EXISTS (SELECT 1 FROM @Materials m
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.c_yeucaumuavt_cdh r
+                      WHERE r.c_yeucaumuavt_id = @RequestId AND r.md_sanpham_id=m.md_sanpham_id
+                        AND r.sapxep IS NULL))
+   THROW 51012, 'At least one of six editable draft request lines is absent', 1;
+
+IF (SELECT COUNT_BIG(*) FROM dbo.c_nhucauvattu_ycmvt n
+    JOIN @Materials m ON m.md_sanpham_id=n.md_sanpham_id
+    WHERE n.c_nhucauvattu_id=@NeedId) <> 6
+   THROW 51013, 'Demand contains duplicate rows for raw materials', 1;
+
+IF (SELECT COUNT_BIG(*) FROM dbo.c_yeucaumuavt_cdh r
+    JOIN @Materials m ON m.md_sanpham_id=r.md_sanpham_id
+    WHERE r.c_yeucaumuavt_id=@RequestId AND r.sapxep IS NULL) <> 6
+   THROW 51014, 'Draft request has duplicate raw-material lines', 1;
+
+IF EXISTS (SELECT 1 FROM dbo.md_lenhsanxuat_tosx_cdh
+    WHERE md_lenhsanxuat_id=@LSXId AND md_sanpham_id=@RootId
+      AND (NULLIF(LTRIM(RTRIM(bomId)),N'') IS NOT NULL AND bomId<>@RootBomId))
+   THROW 51015, 'Finished-product LSX has a different BOM already selected', 1;
+
+SELECT @PO AS source_order, @LSXNo AS source_lsx,
+       @RootCode AS finished_product, @Qty AS finished_qty,
+       @RawCode AS missing_raw, @Qty AS missing_raw_qty,
+       @RequestNo AS existing_draft_request, DB_NAME() AS database_checked,
+       CONVERT(nvarchar(128),@@SERVERNAME) AS server_checked;
+
+SELECT m.material_code,m.unit_qty,m.additional_qty,
+       n.soluong AS demand_before,
+       CAST(n.soluong + m.additional_qty AS decimal(18,5)) AS demand_after,
+       r.soluong_yeucau AS request_before,
+       CAST(ROUND(n.soluong + m.additional_qty,2) AS decimal(18,2)) AS request_after
+FROM @Materials m
+JOIN dbo.c_nhucauvattu_ycmvt n ON n.md_sanpham_id=m.md_sanpham_id
+    AND n.c_nhucauvattu_id=@NeedId
+JOIN dbo.c_yeucaumuavt_cdh r ON r.md_sanpham_id=m.md_sanpham_id
+    AND r.c_yeucaumuavt_id=@RequestId AND r.sapxep IS NULL
+ORDER BY m.material_code;
+
+IF @Apply=0
+BEGIN
+    PRINT 'PREVIEW ONLY: no database changes. To test APPLY: set @Apply=1,';
+    PRINT 'set @ConfirmTestOnly=1 and BOTH expected TEST database/server names.';
+    RETURN;
+END;
+
+IF @ConfirmTestOnly<>1 OR @ExpectedTestDatabase=N'REPLACE_WITH_TEST_DB_NAME'
+   OR @ExpectedTestSqlServer=N'REPLACE_WITH_TEST_SQL_SERVER_NAME'
+   THROW 51016, 'TEST-only confirmation and test database/server must be filled in', 1;
+
+IF DB_NAME()<>@ExpectedTestDatabase OR CONVERT(nvarchar(128),@@SERVERNAME)<>@ExpectedTestSqlServer
+   THROW 51017, 'Database/server does NOT match the approved TEST target. Production refused.', 1;
+
+BEGIN TRY
+    BEGIN TRANSACTION;
+
+    -- Correct broken local supplier ONLY for 42-04600-CW-16 and its saved references.
+    UPDATE sp SET nhacungung=NULL
+    FROM dbo.md_sanpham sp
+    WHERE sp.md_sanpham_id=@RootId AND NULLIF(LTRIM(RTRIM(sp.nhacungung)),N'') IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM dbo.md_doitackinhdoanh d
+                      WHERE d.md_doitackinhdoanh_id=sp.nhacungung);
+
+    UPDATE li SET md_doitackinhdoanh_id=NULL
+    FROM dbo.c_dongdsdh li
+    WHERE li.c_danhsachdathang_id=@OrderId AND li.md_sanpham_id=@RootId
+      AND NULLIF(LTRIM(RTRIM(li.md_doitackinhdoanh_id)),N'') IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM dbo.md_doitackinhdoanh d
+                      WHERE d.md_doitackinhdoanh_id=li.md_doitackinhdoanh_id);
+
+    UPDATE c SET md_doitackinhdoanh_id=NULL
+    FROM dbo.c_kehoachdathang_cdhcd c
+    WHERE c.c_kehoachdathang_id=@PlanId AND c.md_sanpham_id=@RootId
+      AND NULLIF(LTRIM(RTRIM(c.md_doitackinhdoanh_id)),N'') IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM dbo.md_doitackinhdoanh d
+                      WHERE d.md_doitackinhdoanh_id=c.md_doitackinhdoanh_id);
+
+    UPDATE c SET md_sanpham_bom_id=@RootBomId
+    FROM dbo.c_kehoachdathang_dhcpx_cdh c
+    WHERE c.c_kehoachdathang_id=@PlanId AND c.md_sanpham_id=@RootId
+      AND NULLIF(LTRIM(RTRIM(c.md_sanpham_bom_id)),N'') IS NULL;
+
+    UPDATE c
+    SET bomId=CASE WHEN NULLIF(LTRIM(RTRIM(c.bomId)),N'') IS NULL THEN @RootBomId ELSE c.bomId END,
+        noigiaohang=CASE WHEN NULLIF(LTRIM(RTRIM(c.noigiaohang)),N'') IS NULL THEN @RootBomId ELSE c.noigiaohang END
+    FROM dbo.md_lenhsanxuat_tosx_cdh c
+    WHERE c.md_lenhsanxuat_id=@LSXId AND c.md_sanpham_id=@RootId;
+
+    -- Recreate the single BTP/raw line exactly in the existing correct workshop group.
+    INSERT INTO dbo.md_lenhsanxuat_tosx_cdh (
+       md_lenhsanxuat_tosx_cdh_id,md_lenhsanxuat_id,md_lenhsanxuat_tosx_id,
+       md_sanpham_id,md_donvitinhsanpham_id,sp1,macuoi,mathaydoi,mabo,
+       sl_dat,sl_chiato,sl_giamhanngach,stt,xuongChinh,xuongPhu,
+       bomId,noigiaohang,hoatdong,ngaytao,ngaycapnhat,
+       nguoitao,vaitrotao,bophantao,value_nguoitao,value_vaitrotao,value_bophantao
+    )
+    SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),@LSXId,@GroupId,
+       @RawId,raw.md_donvitinhsanpham_id,@RawCode,@RootCode,@RootCode,@RootCode,
+       @Qty,@Qty,0,9998,root.phongbanId,raw.phongbanId,
+       @RawBomId,@RawBomId,1,GETDATE(),GETDATE(),
+       existing.nguoitao,existing.vaitrotao,existing.bophantao,
+       existing.value_nguoitao,existing.value_vaitrotao,existing.value_bophantao
+    FROM dbo.md_lenhsanxuat_tosx_cdh existing
+    JOIN dbo.md_sanpham root ON root.md_sanpham_id=@RootId
+    JOIN dbo.md_sanpham raw ON raw.md_sanpham_id=@RawId
+    WHERE existing.md_lenhsanxuat_id=@LSXId AND existing.md_sanpham_id=@RootId;
+    IF @@ROWCOUNT<>1 THROW 51018, 'Expected one inserted raw LSX line', 1;
+
+    INSERT INTO dbo.md_lenhsanxuat_tosx_vattu (
+       md_lenhsanxuat_tosx_vattu_id,md_lenhsanxuat_id,md_lenhsanxuat_tosx_id,
+       md_sanpham_id,md_donvitinhsanpham_id,sp1,sp2,sp3,
+       vattu,laVT,bantp,sl_hanngach,sl_giamhanngach,soluong,hoatdong,ngaytao,ngaycapnhat
+    )
+    SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),@LSXId,@GroupId,
+           m.md_sanpham_id,m.md_donvitinhsanpham_id,@RawCode,@RootCode,@RootCode,
+           1,1,0,0,0,m.additional_qty,1,GETDATE(),GETDATE()
+    FROM @Materials m;
+    IF @@ROWCOUNT<>6 THROW 51019, 'Expected six inserted ToSX material rows', 1;
+
+    INSERT INTO dbo.md_lenhsanxuat_tosx_vattuBackup (
+       md_lenhsanxuat_tosx_vattuBackup_id,md_lenhsanxuat_id,md_lenhsanxuat_tosx_id,
+       md_donvitinhsanpham_id,vt,sp1,sp2,sp3,soluong,hoatdong,ngaytao,ngaycapnhat
+    )
+    SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),@LSXId,@GroupId,
+           m.md_donvitinhsanpham_id,m.md_sanpham_id,
+           @RawCode,@RootCode,@RootCode,m.unit_qty,1,GETDATE(),GETDATE()
+    FROM @Materials m;
+    IF @@ROWCOUNT<>6 THROW 51020, 'Expected six inserted ToSX backup material rows', 1;
+
+    -- Only update an existing DRAFT material demand/request, not procurement plans or orders.
+    UPDATE n
+    SET soluong=CAST(n.soluong+m.additional_qty AS decimal(18,5)),ngaycapnhat=GETDATE()
+    FROM dbo.c_nhucauvattu_ycmvt n
+    JOIN @Materials m ON m.md_sanpham_id=n.md_sanpham_id
+    WHERE n.c_nhucauvattu_id=@NeedId;
+    IF @@ROWCOUNT<>6 THROW 51021, 'Expected six updated raw material demand rows', 1;
+
+    -- Set from the unrounded demand, NOT from the rounded old request number.
+    UPDATE r
+    SET soluong_yeucau=CAST(ROUND(n.soluong,2) AS decimal(18,2)),ngaycapnhat=GETDATE()
+    FROM dbo.c_yeucaumuavt_cdh r
+    JOIN @Materials m ON m.md_sanpham_id=r.md_sanpham_id
+    JOIN dbo.c_nhucauvattu_ycmvt n
+         ON n.c_nhucauvattu_id=@NeedId AND n.md_sanpham_id=r.md_sanpham_id
+    WHERE r.c_yeucaumuavt_id=@RequestId AND r.sapxep IS NULL;
+    IF @@ROWCOUNT<>6 THROW 51022, 'Expected six updated draft purchase-request lines', 1;
+
+    COMMIT TRANSACTION;
+    PRINT 'TEST REPAIR APPLIED. Validate on the TEST UI and compare with the draft clone.';
+END TRY
+BEGIN CATCH
+    IF @@TRANCOUNT>0 ROLLBACK TRANSACTION;
+    THROW;
+END CATCH;
