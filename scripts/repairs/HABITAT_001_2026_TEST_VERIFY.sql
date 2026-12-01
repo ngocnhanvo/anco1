@@ -38,13 +38,13 @@ INSERT INTO @Actual (test_name,actual_count,expected_count)
 SELECT 'raw_lsx_lines',COUNT_BIG(*),CASE WHEN @ExpectApplied=1 THEN 1 ELSE 0 END
 FROM dbo.md_lenhsanxuat_tosx_cdh WHERE md_lenhsanxuat_id=@LSXId AND md_sanpham_id=@RawId
 UNION ALL
-SELECT 'direct_materials',COUNT_BIG(*),CASE WHEN @ExpectApplied=1 THEN 18 ELSE 0 END
+SELECT 'direct_materials',COUNT_BIG(*),CASE WHEN @ExpectApplied=1 THEN 19 ELSE 0 END
 FROM dbo.md_lenhsanxuat_tosx_vattu WHERE md_lenhsanxuat_id=@LSXId AND sp1=@RootCode AND sp2=@RootCode
 UNION ALL
 SELECT 'raw_materials',COUNT_BIG(*),CASE WHEN @ExpectApplied=1 THEN 6 ELSE 0 END
 FROM dbo.md_lenhsanxuat_tosx_vattu WHERE md_lenhsanxuat_id=@LSXId AND sp1=@RawCode AND sp2=@RootCode
 UNION ALL
-SELECT 'direct_backup',COUNT_BIG(*),CASE WHEN @ExpectApplied=1 THEN 18 ELSE 0 END
+SELECT 'direct_backup',COUNT_BIG(*),CASE WHEN @ExpectApplied=1 THEN 19 ELSE 0 END
 FROM dbo.md_lenhsanxuat_tosx_vattuBackup WHERE md_lenhsanxuat_id=@LSXId AND sp1=@RootCode AND sp2=@RootCode
 UNION ALL
 SELECT 'raw_backup',COUNT_BIG(*),CASE WHEN @ExpectApplied=1 THEN 6 ELSE 0 END
@@ -93,6 +93,21 @@ BEGIN
         WHERE n.c_nhucauvattu_ycmvt_id IS NULL OR r.c_yeucaumuavt_cdh_id IS NULL
            OR r.soluong_yeucau<>CAST(ROUND(n.soluong,2) AS decimal(18,2))
     ) THROW 51103, 'Missing or mismatched material demand/request after TEST apply', 1;
+END;
+
+-- The finished BOM has 18 normal materials PLUS one semi-finished child.
+IF @ExpectApplied=1
+BEGIN
+  IF (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_vattu v
+      WHERE v.md_lenhsanxuat_id=@LSXId AND v.md_sanpham_id=@RawId
+        AND v.sp1=@RootCode AND v.sp2=@RootCode AND v.sp3=@RootCode
+        AND v.soluong=20 AND v.bantp=1 AND ISNULL(v.vattu,0)=0)<>1
+    THROW 51106, 'Expected exactly one BTP child (20) directly under finished product',1;
+  IF (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_vattuBackup b
+      WHERE b.md_lenhsanxuat_id=@LSXId AND b.vt=@RawId
+        AND b.sp1=@RootCode AND b.sp2=@RootCode AND b.sp3=@RootCode
+        AND b.soluong=1)<>1
+    THROW 51107, 'Missing BTP child backup with unit BOM quantity 1',1;
 END;
 
 -- Check repaired raw BTP carries the same LSX2 reference as its finished parent.
