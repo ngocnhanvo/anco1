@@ -1,6 +1,6 @@
 /*
 HABITAT 001/HABITAT HOME DECOR-26 - surgical TEST-only recovery
-Scope: 20 raw 42-04600-CW, 18 direct finished-product materials, six raw-product materials;
+Scope: 20 BTP 42-04600-CW, 18 direct finished-product materials + one BTP BOM child, six raw-product materials;
 repair existing LSX and the existing DRAFT YCM without cloning or duplicating stock.
 Based on read-only SQL inspection, 2026-12-01.
 
@@ -447,6 +447,34 @@ BEGIN TRY
     FROM @RootMaterials m;
     IF @@ROWCOUNT<>18 THROW 51028, 'Expected 18 direct ToSX backup material rows', 1;
 
+    -- The finished BOM also directly contains the semi-finished child 42-04600-CW.
+    -- This BTP line is not a normal raw material and must not be sent to YCM.
+    -- The child LSX production line/child raw materials were inserted above.
+    INSERT INTO dbo.md_lenhsanxuat_tosx_vattu (
+       md_lenhsanxuat_tosx_vattu_id,md_lenhsanxuat_id,md_lenhsanxuat_tosx_id,
+       md_sanpham_id,md_donvitinhsanpham_id,sp1,sp2,sp3,
+       vattu,laVT,bantp,sl_hanngach,sl_giamhanngach,soluong,hoatdong,ngaytao,ngaycapnhat
+    )
+    SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),@LSXId,@RootGroupId,
+           @RawId,bv.md_donvitinhsanpham_id,@RootCode,@RootCode,@RootCode,
+           0,0,1,0,0,CAST(bv.soluong * @Qty AS decimal(18,5)),1,GETDATE(),GETDATE()
+    FROM dbo.md_sanpham_bom_vattu bv
+    WHERE bv.md_sanpham_bom_id=@RootBomId AND bv.sanphamId=@RootId
+      AND bv.md_sanpham_id=@RawId AND bv.soluong=1;
+    IF @@ROWCOUNT<>1 THROW 51044, 'Expected one direct semi-finished BOM child in VT', 1;
+
+    INSERT INTO dbo.md_lenhsanxuat_tosx_vattuBackup (
+       md_lenhsanxuat_tosx_vattuBackup_id,md_lenhsanxuat_id,md_lenhsanxuat_tosx_id,
+       md_donvitinhsanpham_id,vt,sp1,sp2,sp3,soluong,hoatdong,ngaytao,ngaycapnhat
+    )
+    SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),@LSXId,@RootGroupId,
+           bv.md_donvitinhsanpham_id,@RawId,@RootCode,@RootCode,@RootCode,
+           CAST(bv.soluong AS decimal(18,5)),1,GETDATE(),GETDATE()
+    FROM dbo.md_sanpham_bom_vattu bv
+    WHERE bv.md_sanpham_bom_id=@RootBomId AND bv.sanphamId=@RootId
+      AND bv.md_sanpham_id=@RawId AND bv.soluong=1;
+    IF @@ROWCOUNT<>1 THROW 51045, 'Expected one direct BTP backup unit BOM row', 1;
+
     -- Add all 24 material deltas to existing demand and create exactly seven new demands.
     UPDATE n
     SET soluong=CAST(ISNULL(n.soluong,0)+m.additional_qty AS decimal(18,5)),ngaycapnhat=GETDATE()
@@ -511,8 +539,17 @@ BEGIN TRY
        THROW 51032, 'Postcondition: missing or duplicate raw production line', 1;
     IF (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_vattu
         WHERE md_lenhsanxuat_id=@LSXId AND md_lenhsanxuat_tosx_id=@RootGroupId
-          AND sp1=@RootCode AND sp2=@RootCode)<>18
-       THROW 51033, 'Postcondition: direct finished-product materials are incomplete', 1;
+          AND sp1=@RootCode AND sp2=@RootCode)<>19
+       THROW 51033, 'Postcondition: 18 raw materials + 1 BTP child are incomplete', 1;
+    IF (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_vattuBackup
+        WHERE md_lenhsanxuat_id=@LSXId AND md_lenhsanxuat_tosx_id=@RootGroupId
+          AND sp1=@RootCode AND sp2=@RootCode)<>19
+       THROW 51046, 'Postcondition: 19 finished product BOM backups are incomplete', 1;
+    IF (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_vattu
+        WHERE md_lenhsanxuat_id=@LSXId AND md_lenhsanxuat_tosx_id=@RootGroupId
+          AND md_sanpham_id=@RawId AND sp1=@RootCode AND sp2=@RootCode
+          AND soluong=@Qty AND bantp=1 AND ISNULL(vattu,0)=0)<>1
+       THROW 51047, 'Postcondition: missing or invalid direct semi-finished BTP line', 1;
     IF (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_vattu
         WHERE md_lenhsanxuat_id=@LSXId AND md_lenhsanxuat_tosx_id=@GroupId
           AND sp1=@RawCode AND sp2=@RootCode)<>6
