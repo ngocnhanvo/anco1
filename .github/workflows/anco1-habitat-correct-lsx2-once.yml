@@ -1,22 +1,16 @@
-name: Anco1 HABITAT correct BTP LSX2 on TEST (one-off)
+name: Anco1 HABITAT verify corrected BTP LSX2 (read-only)
 on:
   push:
     branches: [fix/habitat-001-2026-bom-recovery-test]
     paths: ['.github/workflows/anco1-habitat-correct-lsx2-once.yml']
 permissions:
   contents: read
-concurrency:
-  group: anco1-habitat-btp-link-repair
-  cancel-in-progress: false
 jobs:
-  apply:
+  verify:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 7
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: PREVIEW and APPLY one BTP lsxCT correction on user-confirmed TEST
+      - name: Check committed KHDHTC product assignments by typed SQL values
         shell: pwsh
         env:
           ANCO1_SQL_SERVER: ${{ secrets.ANCO1_SQL_SERVER }}
@@ -34,71 +28,59 @@ jobs:
           $b['Encrypt']=$true
           $b['TrustServerCertificate']=$true
           $b['Connect Timeout']=15
-          $b['Application Name']='HABITAT correct BTP LSX2 TEST'
-          $path='scripts/repairs/HABITAT_001_2026_correct_BTP_lsxCT_TEST.sql'
-          $sql=[IO.File]::ReadAllText((Resolve-Path $path),[Text.Encoding]::UTF8)
-          $needle='DECLARE @Apply bit = 0;'
-          if ($sql.Split([string[]]@($needle),[System.StringSplitOptions]::None).Length -ne 2) {throw 'Unexpected SQL apply declaration'}
+          $b['Application Name']='HABITAT verify KHDHTC read only'
           $conn=New-Object System.Data.SqlClient.SqlConnection($b.ConnectionString)
           try {
             $conn.Open()
-            $pre=$conn.CreateCommand()
-            $pre.CommandText=$sql;$pre.CommandTimeout=90
-            $rd=$pre.ExecuteReader()
-            try {
-              if (!$rd.Read()){throw 'No SQL preview'}
-              if ([string]$rd['mode'] -ne 'PREVIEW' -or [string]$rd['correct_lsxCT'] -ne 'LSX/00838/26' -or [int]$rd['quantity'] -ne 20){throw 'Unexpected preview target'}
-            }finally{$rd.Close()}
-            Write-Host 'HABITAT KHDHTC BTP PREVIEW PASS; x20 maps to LSX/00838, root stays LSX/00839'
             $cmd=$conn.CreateCommand()
-            $cmd.CommandText=$sql.Replace($needle,'DECLARE @Apply bit = 1;')
-            $cmd.CommandTimeout=120
-            $dr=$cmd.ExecuteReader()
-            $committed=$false
-            try {
-              do {
-                if($dr.FieldCount -gt 0){
-                  $cols=@(for($i=0;$i -lt $dr.FieldCount;$i++){$dr.GetName($i)})
-                  if($cols -contains 'result'){
-                    while($dr.Read()) {
-                      if ([string]$dr['result'] -eq 'BTP_LSXCT_CORRECTED_COMMITTED'){
-                        if ([string]$dr['linked_lsx2'] -ne 'LSX/00838/26') {throw 'Wrong updated LSX2'}
-                        $committed=$true
-                      }
-                    }
-                  }
-                }
-              } while($dr.NextResult())
-            }finally{$dr.Close()}
-            if(!$committed){throw 'Missing SQL COMMIT success marker'}
-            Write-Host 'HABITAT BTP WORKSHOP LSX2 CORRECTION COMMITTED'
-          }finally{$conn.Dispose()}
-          $independent=New-Object System.Data.SqlClient.SqlConnection($b.ConnectionString)
-          try {
-            $independent.Open()
-            $verify=$independent.CreateCommand()
-            $verify.CommandText=@'
+            $cmd.CommandText=@'
           SELECT h.sochungtu,p.ma_sanpham AS code,
-            COUNT_BIG(*) AS rows_present,
-            SUM(c.sl_chiato-ISNULL(c.sl_chiato2,0)-ISNULL(c.sl_datncc,0)-ISNULL(c.sl_datncc2,0)) AS quantity
+                 COUNT_BIG(*) AS rows_present,
+                 SUM(c.sl_chiato-ISNULL(c.sl_chiato2,0)-ISNULL(c.sl_datncc,0)-ISNULL(c.sl_datncc2,0)) AS quantity
           FROM dbo.md_lenhsanxuat_tosx_cdh c
           JOIN dbo.md_lenhsanxuat2 h ON h.sochungtu=c.lsxCT
           JOIN dbo.md_sanpham p ON p.md_sanpham_id=c.md_sanpham_id
           WHERE h.sochungtu IN (N'LSX/00838/26',N'LSX/00839/26')
             AND p.ma_sanpham IN (N'42-04600-CW',N'42-04600-CW-16')
           GROUP BY h.sochungtu,p.ma_sanpham
-          ORDER BY h.sochungtu,p.ma_sanpham
           '@
-            $dr=$verify.ExecuteReader();$actual=@()
+            $reader=$cmd.ExecuteReader()
+            $foundRaw=$false
+            $foundRoot=$false
+            $rows=0
             try {
-              while($dr.Read()){
-                $actual += "$([string]$dr['sochungtu']):$([string]$dr['code']):$([decimal]$dr['quantity']):$([int]$dr['rows_present'])"
+              while($reader.Read()) {
+                $rows++
+                $doc=[string]$reader['sochungtu']
+                $code=[string]$reader['code']
+                $qty=[decimal]$reader['quantity']
+                $lines=[long]$reader['rows_present']
+                Write-Host "KHDHTC $doc / $code: $qty in $lines line(s)"
+                if($qty -ne [decimal]20 -or $lines -ne 1){ throw 'Unexpected aggregate quantity' }
+                if($doc -eq 'LSX/00838/26' -and $code -eq '42-04600-CW') {$foundRaw=$true}
+                elseif($doc -eq 'LSX/00839/26' -and $code -eq '42-04600-CW-16') {$foundRoot=$true}
+                else {throw 'Product appears under wrong workshop LSX2'}
               }
-            } finally {$dr.Close()}
-            $expected=@('LSX/00838/26:42-04600-CW:20:1','LSX/00839/26:42-04600-CW-16:20:1')
-            if ($actual.Count -ne 2 -or $actual[0] -ne $expected[0] -or $actual[1] -ne $expected[1]){
-              Write-Host "Unexpected result rows=$($actual.Count) (values not committed here)"
-              throw 'Independent read-only KHDHTC query differs after SQL commit'
-            }
-            Write-Host 'INDEPENDENT KHDHTC PASS: BTP 42-04600-CW x20 is under LSX/00838; root 42-04600-CW-16 x20 is under LSX/00839'
-          }finally{$independent.Dispose()}
+            }finally{$reader.Close()}
+            if($rows -ne 2 -or !$foundRaw -or !$foundRoot){throw 'One or both correct product-join rows missing'}
+            $cmd.CommandText=@'
+          SELECT
+            (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_cdh WHERE lsxCT=N'LSX/00838/26') AS rows_00838,
+            (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_cdh WHERE lsxCT=N'LSX/00839/26') AS rows_00839,
+            (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_vattu WHERE md_lenhsanxuat_id=(SELECT md_lenhsanxuat_id FROM dbo.md_lenhsanxuat WHERE sochungtu=N'LSX/00385/26')) AS vt,
+            (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_vattuBackup WHERE md_lenhsanxuat_id=(SELECT md_lenhsanxuat_id FROM dbo.md_lenhsanxuat WHERE sochungtu=N'LSX/00385/26')) AS backup,
+            (SELECT COUNT_BIG(*) FROM dbo.c_yeucaumuavt_cdh WHERE c_yeucaumuavt_id IN (SELECT c_yeucaumuavt_id FROM dbo.c_yeucaumuavt WHERE sochungtu=N'YCM/00110/26')) AS ycm
+          '@
+            $r=$cmd.ExecuteReader()
+            try{
+              if(!$r.Read()){throw 'No snapshot counts'}
+              $a=[long]$r['rows_00838']
+              $z=[long]$r['rows_00839']
+              $vt=[long]$r['vt']
+              $bk=[long]$r['backup']
+              $ycm=[long]$r['ycm']
+              if($a -ne 7 -or $z -ne 7 -or $vt -ne 390 -or $bk -ne 390 -or $ycm -ne 142){throw 'Postcommit row count mismatch'}
+              Write-Host "PASS: 00838=$a, 00839=$z, VT=$vt, Backup=$bk, YCM=$ycm"
+            }finally{$r.Close()}
+            Write-Host 'INDEPENDENT KHDHTC PASS: correct BTP belongs to LSX/00838 and finished root belongs to LSX/00839'
+          }finally{$conn.Dispose()}
