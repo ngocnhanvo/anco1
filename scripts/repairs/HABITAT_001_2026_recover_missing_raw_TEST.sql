@@ -34,6 +34,7 @@ DECLARE @RawBomId varchar(32) = 'DF2966792368444FBB44F97972AEF2E4';
 
 DECLARE @OrderId varchar(32), @LSXId varchar(32), @RootId varchar(32),
         @RawId varchar(32), @GroupId varchar(32), @RootGroupId varchar(32), @RequestId varchar(32);
+DECLARE @RawLSX2No nvarchar(80), @RawLSX2Donhang nvarchar(200);
 
 SELECT @OrderId = c_danhsachdathang_id
 FROM dbo.c_danhsachdathang WHERE so_po = @PO AND trangthai = N'HIEULUC';
@@ -69,6 +70,24 @@ IF @OrderId IS NULL OR @LSXId IS NULL OR @RootId IS NULL
 IF NOT EXISTS (SELECT 1 FROM dbo.c_kehoachdathang
                WHERE c_kehoachdathang_id=@PlanId AND c_danhsachdathang_id=@OrderId)
    THROW 51042, 'Plan ID does not belong to the expected HABITAT order', 1;
+
+-- A lower-level BTP belongs to the LSX2 document of ITS OWN workshop.
+-- Do not blindly copy the parent finished-product lsxCT: for HABITAT,
+-- raw BTP is XUONG DUC ROT (LSX/00838/26) but the finished root is
+-- XUONG HOAN THIEN 2 (LSX/00839/26).
+IF (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat2
+    WHERE c_kehoachdathang_id=@PlanId AND c_danhsachdathang_id=@OrderId
+      AND xuongChinh=(SELECT phongbanId FROM dbo.md_sanpham WHERE md_sanpham_id=@RootId)
+      AND xuongPhu=(SELECT phongbanId FROM dbo.md_sanpham WHERE md_sanpham_id=@RawId))<>1
+    THROW 51048, 'Expected exactly one LSX2 belonging to the BTP workshop', 1;
+
+SELECT @RawLSX2No=sochungtu,@RawLSX2Donhang=donhang
+FROM dbo.md_lenhsanxuat2
+WHERE c_kehoachdathang_id=@PlanId AND c_danhsachdathang_id=@OrderId
+  AND xuongChinh=(SELECT phongbanId FROM dbo.md_sanpham WHERE md_sanpham_id=@RootId)
+  AND xuongPhu=(SELECT phongbanId FROM dbo.md_sanpham WHERE md_sanpham_id=@RawId);
+IF @RawLSX2No<>N'LSX/00838/26'
+    THROW 51049, 'The BTP workshop LSX2 reference has changed', 1;
 
 IF (SELECT COUNT_BIG(*) FROM dbo.c_dongdsdh WHERE c_danhsachdathang_id = @OrderId) <> 43
    THROW 51002, 'The source order no longer contains exactly 43 lines', 1;
@@ -389,13 +408,13 @@ BEGIN TRY
        md_lenhsanxuat_tosx_cdh_id,md_lenhsanxuat_id,md_lenhsanxuat_tosx_id,
        md_sanpham_id,md_donvitinhsanpham_id,sp1,macuoi,mathaydoi,mabo,
        sl_dat,sl_chiato,sl_giamhanngach,stt,xuongChinh,xuongPhu,
-       bomId,noigiaohang,lsxCT,hoatdong,ngaytao,ngaycapnhat,
+       bomId,noigiaohang,lsxCT,lsxTen,hoatdong,ngaytao,ngaycapnhat,
        nguoitao,vaitrotao,bophantao,value_nguoitao,value_vaitrotao,value_bophantao
     )
     SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),@LSXId,@GroupId,
        @RawId,raw.md_donvitinhsanpham_id,@RawCode,@RootCode,@RootCode,@RootCode,
        @Qty,@Qty,0,9998,root.phongbanId,raw.phongbanId,
-       @RawBomId,existing.noigiaohang,existing.lsxCT,1,GETDATE(),GETDATE(),
+       @RawBomId,existing.noigiaohang,@RawLSX2No,@RawLSX2Donhang,1,GETDATE(),GETDATE(),
        existing.nguoitao,existing.vaitrotao,existing.bophantao,
        existing.value_nguoitao,existing.value_vaitrotao,existing.value_bophantao
     FROM dbo.md_lenhsanxuat_tosx_cdh existing
@@ -403,6 +422,13 @@ BEGIN TRY
     JOIN dbo.md_sanpham raw ON raw.md_sanpham_id=@RawId
     WHERE existing.md_lenhsanxuat_id=@LSXId AND existing.md_sanpham_id=@RootId;
     IF @@ROWCOUNT<>1 THROW 51018, 'Expected one inserted raw LSX line', 1;
+    -- The BTP must appear on the production list of its workshop,
+    -- not on the parent finished-product LSX2.
+    IF (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_cdh
+        WHERE md_lenhsanxuat_id=@LSXId AND md_sanpham_id=@RawId
+          AND lsxCT=@RawLSX2No AND lsxTen=@RawLSX2Donhang)<>1
+        THROW 51050, 'Inserted BTP not connected to its own workshop LSX2', 1;
+
 
     INSERT INTO dbo.md_lenhsanxuat_tosx_vattu (
        md_lenhsanxuat_tosx_vattu_id,md_lenhsanxuat_id,md_lenhsanxuat_tosx_id,
