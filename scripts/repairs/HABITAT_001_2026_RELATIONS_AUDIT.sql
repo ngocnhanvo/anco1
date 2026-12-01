@@ -245,3 +245,21 @@ FROM dbo.c_dongdsdh d JOIN dbo.md_sanpham p ON p.md_sanpham_id=d.md_sanpham_id
 WHERE d.c_danhsachdathang_id=@OrderId AND NOT EXISTS
  (SELECT 1 FROM dbo.md_lenhsanxuat_tosx_cdh c WHERE c.md_lenhsanxuat_id=@LSXId AND c.md_sanpham_id=p.md_sanpham_id)
 ORDER BY p.ma_sanpham;
+
+/* 14: Classification cross-tab for all 43 PO products: avoid attributing missing LSX to a vendor defect without comparison. */
+;WITH F AS (
+ SELECT CASE WHEN EXISTS(SELECT 1 FROM dbo.md_lenhsanxuat_tosx_cdh c WHERE c.md_lenhsanxuat_id=@LSXId AND c.md_sanpham_id=p.md_sanpham_id) THEN 'IN_LSX' ELSE 'NO_DIRECT_LSX' END AS lsx_presence,
+ CASE WHEN NULLIF(LTRIM(RTRIM(p.nhacungung)),N'') IS NULL THEN 'NO_MASTER_VENDOR'
+      WHEN EXISTS(SELECT 1 FROM dbo.md_doitackinhdoanh x WHERE x.md_doitackinhdoanh_id=p.nhacungung) THEN 'VALID_MASTER_VENDOR'
+      ELSE 'ORPHAN_MASTER_VENDOR' END AS master_vendor_status,
+ CASE WHEN NULLIF(LTRIM(RTRIM(d.md_doitackinhdoanh_id)),N'') IS NULL THEN 'NO_PO_VENDOR'
+      WHEN EXISTS(SELECT 1 FROM dbo.md_doitackinhdoanh x WHERE x.md_doitackinhdoanh_id=d.md_doitackinhdoanh_id) THEN 'VALID_PO_VENDOR'
+      ELSE 'ORPHAN_PO_VENDOR' END AS po_vendor_status,
+ CASE WHEN EXISTS(SELECT 1 FROM dbo.md_sanpham_bom b WHERE b.md_sanpham_id=p.md_sanpham_id AND b.ngay_hieuluc<=GETDATE()) THEN 'HAS_EFFECTIVE_BOM' ELSE 'NO_EFFECTIVE_BOM' END AS effective_bom,
+ CASE WHEN NULLIF(LTRIM(RTRIM(d.md_sanpham_bom_id)),N'') IS NULL THEN 'NO_PO_BOM' ELSE 'HAS_PO_BOM' END AS po_bom
+ FROM dbo.c_dongdsdh d JOIN dbo.md_sanpham p ON p.md_sanpham_id=d.md_sanpham_id
+ WHERE d.c_danhsachdathang_id=@OrderId
+)
+SELECT lsx_presence,master_vendor_status,po_vendor_status,effective_bom,po_bom,COUNT_BIG(*) AS product_count
+FROM F GROUP BY lsx_presence,master_vendor_status,po_vendor_status,effective_bom,po_bom
+ORDER BY lsx_presence,master_vendor_status,effective_bom;
