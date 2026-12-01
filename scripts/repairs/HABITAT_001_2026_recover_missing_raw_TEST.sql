@@ -389,13 +389,13 @@ BEGIN TRY
        md_lenhsanxuat_tosx_cdh_id,md_lenhsanxuat_id,md_lenhsanxuat_tosx_id,
        md_sanpham_id,md_donvitinhsanpham_id,sp1,macuoi,mathaydoi,mabo,
        sl_dat,sl_chiato,sl_giamhanngach,stt,xuongChinh,xuongPhu,
-       bomId,noigiaohang,hoatdong,ngaytao,ngaycapnhat,
+       bomId,noigiaohang,lsxCT,hoatdong,ngaytao,ngaycapnhat,
        nguoitao,vaitrotao,bophantao,value_nguoitao,value_vaitrotao,value_bophantao
     )
     SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),@LSXId,@GroupId,
        @RawId,raw.md_donvitinhsanpham_id,@RawCode,@RootCode,@RootCode,@RootCode,
        @Qty,@Qty,0,9998,root.phongbanId,raw.phongbanId,
-       @RawBomId,existing.noigiaohang,1,GETDATE(),GETDATE(),
+       @RawBomId,existing.noigiaohang,existing.lsxCT,1,GETDATE(),GETDATE(),
        existing.nguoitao,existing.vaitrotao,existing.bophantao,
        existing.value_nguoitao,existing.value_vaitrotao,existing.value_bophantao
     FROM dbo.md_lenhsanxuat_tosx_cdh existing
