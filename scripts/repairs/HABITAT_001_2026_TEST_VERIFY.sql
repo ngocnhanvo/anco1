@@ -110,22 +110,33 @@ BEGIN
     THROW 51107, 'Missing BTP child backup with unit BOM quantity 1',1;
 END;
 
--- Check repaired raw BTP carries the same LSX2 reference as its finished parent.
--- Without lsxCT the MD_01_LenhSanXuatKHVT grid silently loses its 6 raw material rows.
+-- Each produced item must point to the LSX2 of its OWN workshop department.
+-- For HABITAT: finished 42-04600-CW-16 -> LSX/00839/26 (Hoan Thien 2);
+-- BTP 42-04600-CW -> LSX/00838/26 (Duc Rot). Matching root's LSXCT is WRONG.
 IF @ExpectApplied=1
 BEGIN
-  DECLARE @RootLSXCT nvarchar(80) = (
-     SELECT TOP(1) c.lsxCT
-     FROM dbo.md_lenhsanxuat_tosx_cdh c
-     WHERE c.md_lenhsanxuat_id=@LSXId AND c.md_sanpham_id=@RootId
-  );
-  IF NULLIF(LTRIM(RTRIM(@RootLSXCT)),N'') IS NULL OR
-     (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat2 WHERE sochungtu=@RootLSXCT)<>1
-     THROW 51104, 'Postcondition: missing or invalid finished-product LSX2 link', 1;
   IF (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_cdh c
+      JOIN dbo.md_lenhsanxuat_tosx g
+        ON g.md_lenhsanxuat_tosx_id=c.md_lenhsanxuat_tosx_id
+      JOIN dbo.md_lenhsanxuat2 l
+        ON l.sochungtu=c.lsxCT
+       AND l.xuongPhu=g.xuongPhu
+       AND l.xuongChinh=g.xuongChinh
+       AND l.c_danhsachdathang_id=(SELECT c_danhsachdathang_id FROM dbo.c_danhsachdathang WHERE so_po=@PO)
+      WHERE c.md_lenhsanxuat_id=@LSXId AND c.md_sanpham_id=@RootId
+        AND c.lsxCT=N'LSX/00839/26')<>1
+    THROW 51104, 'Finished product must link to Hoan Thien LSX2/00839',1;
+  IF (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_cdh c
+      JOIN dbo.md_lenhsanxuat_tosx g
+        ON g.md_lenhsanxuat_tosx_id=c.md_lenhsanxuat_tosx_id
+      JOIN dbo.md_lenhsanxuat2 l
+        ON l.sochungtu=c.lsxCT
+       AND l.xuongPhu=g.xuongPhu
+       AND l.xuongChinh=g.xuongChinh
+       AND l.c_danhsachdathang_id=(SELECT c_danhsachdathang_id FROM dbo.c_danhsachdathang WHERE so_po=@PO)
       WHERE c.md_lenhsanxuat_id=@LSXId AND c.md_sanpham_id=@RawId
-        AND c.lsxCT=@RootLSXCT)<>1
-     THROW 51105, 'Postcondition: BTP LSX2 link not inherited from finished product', 1;
+        AND c.lsxCT=N'LSX/00838/26')<>1
+    THROW 51105, 'Raw BTP must link to Duc Rot LSX2/00838',1;
 END;
 
 -- Export ALL three result sets below BEFORE and AFTER.
