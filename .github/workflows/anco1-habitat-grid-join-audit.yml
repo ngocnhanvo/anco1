@@ -1,4 +1,4 @@
-name: Anco1 - HABITAT material-grid join diagnosis
+name: Anco1 - HABITAT material-grid join diagnosis v2
 on:
   push:
     branches: [fix/habitat-001-2026-bom-recovery-test]
@@ -59,20 +59,14 @@ jobs:
           @'
           SELECT CASE WHEN v.sp1=N'42-04600-CW-16' THEN 'HABITAT_ROOT' ELSE 'HABITAT_RAW' END AS group_type,
              COUNT_BIG(*) AS physical_rows,
-             SUM(CASE WHEN EXISTS (
-                   SELECT 1 FROM dbo.md_lenhsanxuat_tosx_cdh c
-                   WHERE c.md_lenhsanxuat_tosx_id=v.md_lenhsanxuat_tosx_id
-                         AND v.sp2=c.macuoi AND v.sp3=c.mathaydoi
-                         AND c.md_sanpham_id IN (SELECT md_sanpham_id FROM dbo.md_sanpham WHERE ma_sanpham=v.sp1)
-                 ) THEN 1 ELSE 0 END) AS cdh_same_group_parent_rows,
-             SUM(CASE WHEN EXISTS (
-                   SELECT 1 FROM dbo.md_lenhsanxuat_tosx_cdh c
-                   JOIN dbo.md_lenhsanxuat2 lsx2 ON lsx2.sochungtu=c.lsxCT
-                   WHERE c.md_lenhsanxuat_tosx_id=v.md_lenhsanxuat_tosx_id
-                         AND v.sp2=c.macuoi AND v.sp3=c.mathaydoi
-                         AND c.md_sanpham_id IN (SELECT md_sanpham_id FROM dbo.md_sanpham WHERE ma_sanpham=v.sp1)
-                 ) THEN 1 ELSE 0 END) AS rows_linking_to_lsx2
+             COUNT(DISTINCT CASE WHEN c.md_lenhsanxuat_tosx_cdh_id IS NOT NULL THEN v.md_lenhsanxuat_tosx_vattu_id END) AS cdh_same_group_parent_rows,
+             COUNT(DISTINCT CASE WHEN lsx2.md_lenhsanxuat2_id IS NOT NULL THEN v.md_lenhsanxuat_tosx_vattu_id END) AS rows_linking_to_lsx2
           FROM dbo.md_lenhsanxuat_tosx_vattu v
+          LEFT JOIN dbo.md_lenhsanxuat_tosx_cdh c
+            ON c.md_lenhsanxuat_tosx_id=v.md_lenhsanxuat_tosx_id
+               AND v.sp2=c.macuoi AND v.sp3=c.mathaydoi
+               AND c.md_sanpham_id IN (SELECT md_sanpham_id FROM dbo.md_sanpham WHERE ma_sanpham=v.sp1)
+          LEFT JOIN dbo.md_lenhsanxuat2 lsx2 ON lsx2.sochungtu=c.lsxCT
           WHERE v.md_lenhsanxuat_id=(SELECT md_lenhsanxuat_id FROM dbo.md_lenhsanxuat WHERE sochungtu=N'LSX/00385/26')
             AND ((v.sp1=N'42-04600-CW-16' AND v.sp2=N'42-04600-CW-16') OR (v.sp1=N'42-04600-CW' AND v.sp2=N'42-04600-CW-16'))
           GROUP BY CASE WHEN v.sp1=N'42-04600-CW-16' THEN 'HABITAT_ROOT' ELSE 'HABITAT_RAW' END
@@ -84,9 +78,22 @@ jobs:
           JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=c.md_sanpham_id
           WHERE c.md_lenhsanxuat_id=(SELECT md_lenhsanxuat_id FROM dbo.md_lenhsanxuat WHERE sochungtu=N'LSX/00385/26')
             AND sp.ma_sanpham IN (N'42-04600-CW-16',N'42-04600-CW')
+          '@,
+          @'
+          SELECT m.ma_module,m.ten_module,p.ma_module AS parent_module,m.url,m.thuake,m.where_sql
+          FROM dbo.ad_module m LEFT JOIN dbo.ad_module p ON p.ad_module_id=m.ma_modulecha
+          WHERE m.ma_menu=N'MN_01_LenhSanXuatKH'
+             OR (m.ma_menu=N'MN_01_Lenhsanxuat' AND m.ten_module LIKE N'%vật tư%')
+          ORDER BY m.ma_module
+          '@,
+          @'
+          SELECT c.ma_module,c.ma_column,c.label,c.mota,c.index_cot,c.hoatdong
+          FROM dbo.ad_column c
+          WHERE c.ma_module IN (N'MD_01_TongVTLSX',N'MD_01_LenhSanXuatKHVT')
+          ORDER BY c.ma_module,c.sapxep
           '@
           )
-          $names=@('MODULE_RELATIONS','FLAG_DISTRIBUTION','UI_MATERIAL_JOIN','TARGET_CDH_KEYS')
+          $names=@('MODULE_RELATIONS','FLAG_DISTRIBUTION','UI_MATERIAL_JOIN','TARGET_CDH_KEYS','SIBLING_MODULES','MATERIAL_COLUMNS')
           $conn=New-Object System.Data.SqlClient.SqlConnection($b.ConnectionString)
           try{
             $conn.Open()
