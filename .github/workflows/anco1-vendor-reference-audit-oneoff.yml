@@ -29,9 +29,7 @@ jobs:
            COUNT(DISTINCT LTRIM(RTRIM(sp.ma_sanpham))) AS broken_distinct_product_codes,
            COUNT(DISTINCT LTRIM(RTRIM(sp.nhacungung))) AS missing_vendor_identifiers,
            SUM(CASE WHEN sp.trangthai=N'DHD' THEN 1 ELSE 0 END) AS dhd_records,
-           SUM(CASE WHEN sp.trangthai=N'SOANTHAO' THEN 1 ELSE 0 END) AS draft_records,
-           SUM(CASE WHEN sp.nhacungung IN (SELECT codeVendor.ma_dtkd FROM dbo.md_doitackinhdoanh AS codeVendor) THEN 1 ELSE 0 END) AS value_matches_vendor_code,
-           SUM(CASE WHEN sp.nhacungung IN (SELECT nameVendor.ten_dtkd FROM dbo.md_doitackinhdoanh AS nameVendor) THEN 1 ELSE 0 END) AS value_matches_vendor_name
+           SUM(CASE WHEN sp.trangthai=N'SOANTHAO' THEN 1 ELSE 0 END) AS draft_records
           FROM dbo.md_sanpham AS sp
           WHERE NULLIF(LTRIM(RTRIM(sp.nhacungung)),N'') IS NOT NULL
            AND NOT EXISTS (SELECT 1 FROM dbo.md_doitackinhdoanh AS v WHERE v.md_doitackinhdoanh_id=sp.nhacungung)
