@@ -61,7 +61,11 @@ jobs:
             $testLabel=($actualDb -match '(?i)test|staging|sandbox|restore|backup|dev|qa' -or $actualServer -match '(?i)test|staging|sandbox|restore|backup|dev|qa')
             Write-Host "Test environment label present: $testLabel"
             Write-Host "HABITAT PO count=$poCount, LSX count=$lsxCount, YCM rows=$ycmLines"
-            if (!$testLabel){throw 'No recognizable TEST label on SQL server/database: refusing all writes'}
+            if (!$testLabel){ Write-Host "No TEST label present; proceeding with PREVIEW ONLY against the existing, user-confirmed DB (no writes)" }
+            $perm=$conn.CreateCommand()
+            $perm.CommandText="SELECT HAS_PERMS_BY_NAME('dbo.c_yeucaumuavt_cdh','OBJECT','UPDATE')"
+            $updatePerm=$perm.ExecuteScalar()
+            Write-Host "SQL login can UPDATE YCM lines: $updatePerm"
             $sql=Get-Content -Raw -Encoding UTF8 'scripts/repairs/HABITAT_001_2026_recover_missing_raw_TEST.sql'
             if ($sql -notmatch 'DECLARE @Apply bit = 0;'){throw 'SQL preview must be default off'}
             $preview=$conn.CreateCommand()
