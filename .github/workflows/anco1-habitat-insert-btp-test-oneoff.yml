@@ -1,0 +1,107 @@
+name: Anco1 - HABITAT add missing parent BTP to TEST
+on:
+  push:
+    branches: [fix/habitat-001-2026-bom-recovery-test]
+    paths: ['.github/workflows/anco1-habitat-insert-btp-test-oneoff.yml']
+permissions:
+  contents: read
+jobs:
+  apply:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: PREVIEW, apply once and independently verify semi-finished BOM on TEST
+        shell: pwsh
+        env:
+          ANCO1_SQL_SERVER: ${{ secrets.ANCO1_SQL_SERVER }}
+          ANCO1_SQL_DATABASE: ${{ secrets.ANCO1_SQL_DATABASE }}
+          ANCO1_SQL_USER: ${{ secrets.ANCO1_SQL_USER }}
+          ANCO1_SQL_PASSWORD: ${{ secrets.ANCO1_SQL_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Data
+          $b=New-Object System.Data.SqlClient.SqlConnectionStringBuilder
+          $b['Data Source']=$env:ANCO1_SQL_SERVER
+          $b['Initial Catalog']=$env:ANCO1_SQL_DATABASE
+          $b['User ID']=$env:ANCO1_SQL_USER
+          $b['Password']=$env:ANCO1_SQL_PASSWORD
+          $b['Encrypt']=$true;$b['TrustServerCertificate']=$true
+          $b['Connect Timeout']=15
+          $b['Application Name']='HABITAT TEST restore one BTP parent'
+          $src=[IO.File]::ReadAllText((Resolve-Path 'scripts/repairs/HABITAT_001_2026_add_missing_BTP_TEST.sql'),[Text.Encoding]::UTF8)
+          $needle='DECLARE @Apply bit = 0;'
+          if ($src.Split([string[]]@($needle),[System.StringSplitOptions]::None).Length -ne 2) {
+            throw 'BTP repair script changed; explicit switch missing'
+          }
+          $conn=New-Object System.Data.SqlClient.SqlConnection($b.ConnectionString)
+          try {
+            $conn.Open()
+            $id=$conn.CreateCommand()
+            $id.CommandText="SELECT DB_NAME()"
+            $dbName=[string]$id.ExecuteScalar()
+            if ($dbName -ne $env:ANCO1_SQL_DATABASE){throw 'Wrong configured DB; refusing write'}
+            $preview=$conn.CreateCommand()
+            $preview.CommandTimeout=90
+            $preview.CommandText=$src
+            $reader=$preview.ExecuteReader()
+            $rPreview=0
+            try {while($reader.Read()){$rPreview++}} finally {$reader.Close()}
+            if ($rPreview -ne 1){throw 'PREVIEW did not return exactly one BTP change plan'}
+            Write-Host 'BTP PREVIEW PASS: one finished-parent BTP + one backup row'
+            $cmd=$conn.CreateCommand()
+            $cmd.CommandText=$src.Replace($needle,'DECLARE @Apply bit = 1;')
+            $cmd.CommandTimeout=120
+            $r=$cmd.ExecuteReader()
+            $confirmed=$false
+            try {
+              do {
+                if($r.FieldCount -gt 0){
+                  $cols=@(for($i=0;$i -lt $r.FieldCount;$i++){$r.GetName($i)})
+                  if($cols -contains 'result'){
+                    while($r.Read()){
+                      if([string]$r['result'] -eq 'HABITAT_BTP_PARENT_TEST_COMMITTED'){
+                        if([decimal]$r['required_qty'] -ne 20 -or [decimal]$r['backup_unit_qty'] -ne 1){throw 'Invalid new BTP qty'}
+                        $confirmed=$true
+                      }
+                    }
+                  }
+                }
+              } while($r.NextResult())
+            } finally {$r.Close()}
+            if(!$confirmed){throw 'SQL did not return the expected commit success marker'}
+            Write-Host 'BTP TEST COMMITTED: added 42-04600-CW x20 as finished product BOM child, backup unit qty 1'
+          } finally { $conn.Dispose() }
+          # Independently reconnect, reading committed data only
+          $second=New-Object System.Data.SqlClient.SqlConnection($b.ConnectionString)
+          try {
+            $second.Open()
+            $check=$second.CreateCommand()
+            $check.CommandTimeout=90
+            $check.CommandText=@'
+          DECLARE @LSXId varchar(32)=(SELECT md_lenhsanxuat_id FROM dbo.md_lenhsanxuat WHERE sochungtu=N'LSX/00385/26' AND donhang_thamchieu=N'001/HABITAT HOME DECOR-26');
+          DECLARE @Parent varchar(32)=(SELECT md_sanpham_id FROM dbo.md_sanpham WHERE ma_sanpham=N'42-04600-CW-16');
+          DECLARE @BTP varchar(32)=(SELECT md_sanpham_id FROM dbo.md_sanpham WHERE ma_sanpham=N'42-04600-CW');
+          DECLARE @Grp varchar(32)=(SELECT md_lenhsanxuat_tosx_id FROM dbo.md_lenhsanxuat_tosx_cdh WHERE md_lenhsanxuat_id=@LSXId AND md_sanpham_id=@Parent);
+          DECLARE @BtpGrp varchar(32)=(SELECT md_lenhsanxuat_tosx_id FROM dbo.md_lenhsanxuat_tosx_cdh WHERE md_lenhsanxuat_id=@LSXId AND md_sanpham_id=@BTP);
+          SELECT (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_vattu v WHERE v.md_lenhsanxuat_id=@LSXId AND v.md_lenhsanxuat_tosx_id=@Grp AND v.sp1=N'42-04600-CW-16' AND v.sp2=N'42-04600-CW-16') AS parent_materials,
+             (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_vattuBackup v WHERE v.md_lenhsanxuat_id=@LSXId AND v.md_lenhsanxuat_tosx_id=@Grp AND v.sp1=N'42-04600-CW-16' AND v.sp2=N'42-04600-CW-16') AS parent_backup,
+             (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_vattu v WHERE v.md_lenhsanxuat_id=@LSXId AND v.md_lenhsanxuat_tosx_id=@BtpGrp AND v.sp1=N'42-04600-CW' AND v.sp2=N'42-04600-CW-16') AS child_materials,
+             (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_vattuBackup v WHERE v.md_lenhsanxuat_id=@LSXId AND v.md_lenhsanxuat_tosx_id=@BtpGrp AND v.sp1=N'42-04600-CW' AND v.sp2=N'42-04600-CW-16') AS child_backup,
+             (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_vattu v WHERE v.md_lenhsanxuat_id=@LSXId AND v.md_sanpham_id=@BTP AND v.md_lenhsanxuat_tosx_id=@Grp AND v.soluong=20 AND v.bantp=1) AS new_parent_BTP,
+             (SELECT COUNT_BIG(*) FROM dbo.c_yeucaumuavt_cdh WHERE c_yeucaumuavt_id IN (SELECT c_yeucaumuavt_id FROM dbo.c_yeucaumuavt WHERE sochungtu=N'YCM/00110/26')) AS purchase_request_lines
+          '@
+            $reader=$check.ExecuteReader()
+            try {
+              if(!$reader.Read()){throw 'No verification rows'}
+              $a=[long]$reader['parent_materials'];$bkp=[long]$reader['parent_backup']
+              $c=[long]$reader['child_materials'];$cb=[long]$reader['child_backup']
+              $b=[long]$reader['new_parent_BTP'];$y=[long]$reader['purchase_request_lines']
+              if($a -ne 19 -or $bkp -ne 19 -or $c -ne 6 -or $cb -ne 6 -or $b -ne 1 -or $y -ne 142){
+                throw 'Independent BTP count/relationship verification mismatch'
+              }
+              Write-Host "POSTCOMMIT PASS: parent VT=$a, parent backup=$bkp, child VT=$c, child backup=$cb, BTP rows=$b, YCM lines=$y"
+            } finally {$reader.Close()}
+          } finally {$second.Dispose()}
