@@ -100,6 +100,8 @@ Kiểm tra DB: tổ `148ccf5ec6ad426497b1285c9ef0f1f7` (STT 9999) có **18** v�
 
 **Sửa DB TEST đã thành công:** [run 46591180921](https://github.com/ngocnhanvo/anco1/actions/runs/46591180921) — cập nhật duy nhất `lsxCT` BTP kế thừa từ cha; transaction COMMIT, kiểm tra **6/6** VT BTP nối qua `md_lenhsanxuat2`. Không thêm/xóa dòng VT, không thay chứng từ kho. Script phục hồi chính đã bổ sung sao chép `existing.lsxCT` khi tạo dòng BTP; script VERIFY bổ sung kiểm tra hậu điều kiện.
 
+**Kiểm tra độc lập sau COMMIT:** [run 46591374136](https://github.com/ngocnhanvo/anco1/actions/runs/46591374136) **PASS** sau khi SQL kết nối lại: tổ thành phẩm **18** vật tư, tổ BTP **6** vật tư, liên kết cùng LSX2 `LSX/00839/26`; lọc theo `Mã Vật Tư LIKE '%42-04600-CW%'` trả **0** dòng do đó là mã thành phẩm, không phải mã nguyên vật liệu. Workflow kiểm chứng đã được xóa khỏi nhánh sau khi thành công.
+
 **Hạn chế:** Chưa có kiểm thử trực tiếp trình duyệt/log yêu cầu HTTP của ảnh chụp. Lỗi `notData(404)` có thể đến từ nhánh `oper_action=noSel` trong handler, nhưng không được kết luận đó chính là nguyên nhân ảnh chụp nếu thiếu request thực tế. Xóa bộ lọc **Mã Vật Tư** và chọn lại tổ để kiểm tra 18 dòng trên UI.
 
 ## Phạm vi và hạn chế
