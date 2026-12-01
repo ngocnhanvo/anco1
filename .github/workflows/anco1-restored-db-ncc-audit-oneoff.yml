@@ -1,0 +1,186 @@
+name: Anco1 - one-off restored DB active order product NCC check
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/anco1-restored-db-ncc-audit-oneoff.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: windows-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read-only product supplier and active orders investigation
+        shell: pwsh
+        env:
+          ANCO1_SQL_SERVER: ${{ secrets.ANCO1_SQL_SERVER }}
+          ANCO1_SQL_DATABASE: ${{ secrets.ANCO1_SQL_DATABASE }}
+          ANCO1_SQL_USER: ${{ secrets.ANCO1_SQL_USER }}
+          ANCO1_SQL_PASSWORD: ${{ secrets.ANCO1_SQL_PASSWORD }}
+        run: |
+          New-Item -ItemType Directory -Force -Path audit | Out-Null
+          @'
+          WITH broken_products AS (SELECT sp.md_sanpham_id, sp.ma_sanpham, sp.nhacungung, sp.trangthai
+           FROM dbo.md_sanpham AS sp
+           LEFT JOIN dbo.md_doitackinhdoanh AS vendor ON vendor.md_doitackinhdoanh_id=sp.nhacungung
+           WHERE NULLIF(LTRIM(RTRIM(sp.nhacungung)),N'') IS NOT NULL
+             AND vendor.md_doitackinhdoanh_id IS NULL)
+          SELECT nhacungung AS orphan_ncc,
+                 COUNT_BIG(*) AS product_records,
+                 COUNT(DISTINCT ma_sanpham) AS unique_product_codes,
+                 SUM(CASE WHEN trangthai=N'DHD' THEN 1 ELSE 0 END) AS dhd_records,
+                 MIN(ma_sanpham) AS example_code
+          FROM broken_products
+          GROUP BY nhacungung
+          ORDER BY product_records DESC
+          '@ | Set-Content -Encoding UTF8 "audit/supplier-groups.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/supplier-groups.sql" -OutputDirectory "audit/supplier-groups"
+          Write-Host "=== RESULT-SUPPLIER-GROUPS ==="
+          Get-Content "audit/supplier-groups/result.csv" | Select-Object -First 205
+          @'
+          WITH matched AS (
+           SELECT dh.c_danhsachdathang_id AS order_id, dh.so_po, dh.sochungtu, l.c_dongdsdh_id AS line_id,
+                  l.md_doitackinhdoanh_id AS line_ncc, sp.md_sanpham_id, sp.ma_sanpham,
+                  sp.nhacungung AS product_ncc,
+                  CASE WHEN sp.md_sanpham_id IS NOT NULL
+                                AND NULLIF(LTRIM(RTRIM(sp.nhacungung)),N'') IS NOT NULL
+                                AND vs.md_doitackinhdoanh_id IS NULL THEN 1 ELSE 0 END AS bad_product,
+                  CASE WHEN NULLIF(LTRIM(RTRIM(l.md_doitackinhdoanh_id)),N'') IS NOT NULL
+                                AND vl.md_doitackinhdoanh_id IS NULL THEN 1 ELSE 0 END AS bad_line,
+                  CASE WHEN sp.md_sanpham_id IS NULL THEN 1 ELSE 0 END AS product_not_found
+           FROM dbo.c_danhsachdathang AS dh
+           INNER JOIN dbo.c_dongdsdh AS l ON l.c_danhsachdathang_id=dh.c_danhsachdathang_id
+           LEFT JOIN dbo.md_sanpham AS sp ON sp.md_sanpham_id=l.md_sanpham_id
+           LEFT JOIN dbo.md_doitackinhdoanh AS vs ON vs.md_doitackinhdoanh_id=sp.nhacungung
+           LEFT JOIN dbo.md_doitackinhdoanh AS vl ON vl.md_doitackinhdoanh_id=l.md_doitackinhdoanh_id
+           WHERE dh.trangthai=N'HIEULUC'
+          )
+          SELECT COUNT(DISTINCT order_id) AS active_orders,
+                 COUNT_BIG(*) AS active_lines,
+                 COUNT(DISTINCT CASE WHEN bad_product=1 THEN order_id END) AS orders_products_missing_ncc,
+                 SUM(CASE WHEN bad_product=1 THEN 1 ELSE 0 END) AS lines_products_missing_ncc,
+                 COUNT(DISTINCT CASE WHEN bad_product=1 THEN ma_sanpham END) AS unique_broken_product_codes_in_orders,
+                 COUNT(DISTINCT CASE WHEN bad_line=1 THEN order_id END) AS orders_saved_lines_missing_ncc,
+                 SUM(CASE WHEN bad_line=1 THEN 1 ELSE 0 END) AS lines_saved_lines_missing_ncc,
+                 COUNT(DISTINCT CASE WHEN bad_product=1 OR bad_line=1 THEN order_id END) AS orders_either_problem,
+                 SUM(CASE WHEN bad_product=1 AND bad_line=1 THEN 1 ELSE 0 END) AS both_bad_lines,
+                 SUM(CASE WHEN bad_product=1 AND bad_line=0 THEN 1 ELSE 0 END) AS product_bad_line_valid_or_empty,
+                 SUM(CASE WHEN bad_product=0 AND bad_line=1 THEN 1 ELSE 0 END) AS line_bad_product_ok,
+                 SUM(CASE WHEN product_not_found=1 THEN 1 ELSE 0 END) AS lines_product_missing
+          FROM matched
+          '@ | Set-Content -Encoding UTF8 "audit/orders-overview.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/orders-overview.sql" -OutputDirectory "audit/orders-overview"
+          Write-Host "=== RESULT-ORDERS-OVERVIEW ==="
+          Get-Content "audit/orders-overview/result.csv" | Select-Object -First 205
+          @'
+          WITH matched AS (
+           SELECT dh.c_danhsachdathang_id AS order_id, dh.so_po, dh.sochungtu, l.c_dongdsdh_id AS line_id,
+                  l.md_doitackinhdoanh_id AS line_ncc, sp.md_sanpham_id, sp.ma_sanpham,
+                  sp.nhacungung AS product_ncc,
+                  CASE WHEN sp.md_sanpham_id IS NOT NULL
+                                AND NULLIF(LTRIM(RTRIM(sp.nhacungung)),N'') IS NOT NULL
+                                AND vs.md_doitackinhdoanh_id IS NULL THEN 1 ELSE 0 END AS bad_product,
+                  CASE WHEN NULLIF(LTRIM(RTRIM(l.md_doitackinhdoanh_id)),N'') IS NOT NULL
+                                AND vl.md_doitackinhdoanh_id IS NULL THEN 1 ELSE 0 END AS bad_line,
+                  CASE WHEN sp.md_sanpham_id IS NULL THEN 1 ELSE 0 END AS product_not_found
+           FROM dbo.c_danhsachdathang AS dh
+           INNER JOIN dbo.c_dongdsdh AS l ON l.c_danhsachdathang_id=dh.c_danhsachdathang_id
+           LEFT JOIN dbo.md_sanpham AS sp ON sp.md_sanpham_id=l.md_sanpham_id
+           LEFT JOIN dbo.md_doitackinhdoanh AS vs ON vs.md_doitackinhdoanh_id=sp.nhacungung
+           LEFT JOIN dbo.md_doitackinhdoanh AS vl ON vl.md_doitackinhdoanh_id=l.md_doitackinhdoanh_id
+           WHERE dh.trangthai=N'HIEULUC'
+          )
+          SELECT TOP(200) so_po,sochungtu,
+           COUNT_BIG(*) AS bad_product_lines,
+           COUNT(DISTINCT ma_sanpham) AS distinct_bad_codes,
+           SUM(CASE WHEN bad_line=1 THEN 1 ELSE 0 END) AS bad_saved_line_ncc,
+           MIN(ma_sanpham) AS example_code
+          FROM matched
+          WHERE bad_product=1
+          GROUP BY order_id,so_po,sochungtu
+          ORDER BY bad_product_lines DESC,so_po
+          '@ | Set-Content -Encoding UTF8 "audit/orders-list.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/orders-list.sql" -OutputDirectory "audit/orders-list"
+          Write-Host "=== RESULT-ORDERS-LIST ==="
+          Get-Content "audit/orders-list/result.csv" | Select-Object -First 205
+          @'
+          WITH matched AS (
+           SELECT dh.c_danhsachdathang_id AS order_id, dh.so_po, dh.sochungtu, l.c_dongdsdh_id AS line_id,
+                  l.md_doitackinhdoanh_id AS line_ncc, sp.md_sanpham_id, sp.ma_sanpham,
+                  sp.nhacungung AS product_ncc,
+                  CASE WHEN sp.md_sanpham_id IS NOT NULL
+                                AND NULLIF(LTRIM(RTRIM(sp.nhacungung)),N'') IS NOT NULL
+                                AND vs.md_doitackinhdoanh_id IS NULL THEN 1 ELSE 0 END AS bad_product,
+                  CASE WHEN NULLIF(LTRIM(RTRIM(l.md_doitackinhdoanh_id)),N'') IS NOT NULL
+                                AND vl.md_doitackinhdoanh_id IS NULL THEN 1 ELSE 0 END AS bad_line,
+                  CASE WHEN sp.md_sanpham_id IS NULL THEN 1 ELSE 0 END AS product_not_found
+           FROM dbo.c_danhsachdathang AS dh
+           INNER JOIN dbo.c_dongdsdh AS l ON l.c_danhsachdathang_id=dh.c_danhsachdathang_id
+           LEFT JOIN dbo.md_sanpham AS sp ON sp.md_sanpham_id=l.md_sanpham_id
+           LEFT JOIN dbo.md_doitackinhdoanh AS vs ON vs.md_doitackinhdoanh_id=sp.nhacungung
+           LEFT JOIN dbo.md_doitackinhdoanh AS vl ON vl.md_doitackinhdoanh_id=l.md_doitackinhdoanh_id
+           WHERE dh.trangthai=N'HIEULUC'
+          )
+          SELECT product_ncc AS orphan_ncc,
+           COUNT(DISTINCT order_id) AS active_orders_impacted,
+           COUNT_BIG(*) AS impacted_lines,
+           COUNT(DISTINCT ma_sanpham) AS distinct_bad_codes,
+           SUM(CASE WHEN bad_line=1 THEN 1 ELSE 0 END) AS also_bad_saved_line
+          FROM matched
+          WHERE bad_product=1
+          GROUP BY product_ncc
+          ORDER BY impacted_lines DESC
+          '@ | Set-Content -Encoding UTF8 "audit/orders-by-supplier.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/orders-by-supplier.sql" -OutputDirectory "audit/orders-by-supplier"
+          Write-Host "=== RESULT-ORDERS-BY-SUPPLIER ==="
+          Get-Content "audit/orders-by-supplier/result.csv" | Select-Object -First 205
+          @'
+          WITH matched AS (
+           SELECT dh.c_danhsachdathang_id AS order_id, dh.so_po, dh.sochungtu, l.c_dongdsdh_id AS line_id,
+                  l.md_doitackinhdoanh_id AS line_ncc, sp.md_sanpham_id, sp.ma_sanpham,
+                  sp.nhacungung AS product_ncc,
+                  CASE WHEN sp.md_sanpham_id IS NOT NULL
+                                AND NULLIF(LTRIM(RTRIM(sp.nhacungung)),N'') IS NOT NULL
+                                AND vs.md_doitackinhdoanh_id IS NULL THEN 1 ELSE 0 END AS bad_product,
+                  CASE WHEN NULLIF(LTRIM(RTRIM(l.md_doitackinhdoanh_id)),N'') IS NOT NULL
+                                AND vl.md_doitackinhdoanh_id IS NULL THEN 1 ELSE 0 END AS bad_line,
+                  CASE WHEN sp.md_sanpham_id IS NULL THEN 1 ELSE 0 END AS product_not_found
+           FROM dbo.c_danhsachdathang AS dh
+           INNER JOIN dbo.c_dongdsdh AS l ON l.c_danhsachdathang_id=dh.c_danhsachdathang_id
+           LEFT JOIN dbo.md_sanpham AS sp ON sp.md_sanpham_id=l.md_sanpham_id
+           LEFT JOIN dbo.md_doitackinhdoanh AS vs ON vs.md_doitackinhdoanh_id=sp.nhacungung
+           LEFT JOIN dbo.md_doitackinhdoanh AS vl ON vl.md_doitackinhdoanh_id=l.md_doitackinhdoanh_id
+           WHERE dh.trangthai=N'HIEULUC'
+          )
+          SELECT TOP(50) ma_sanpham, product_ncc,
+           COUNT(DISTINCT order_id) AS active_orders_affected,
+           COUNT_BIG(*) AS active_lines,
+           SUM(CASE WHEN bad_line=1 THEN 1 ELSE 0 END) AS saved_line_also_bad
+          FROM matched
+          WHERE bad_product=1
+          GROUP BY ma_sanpham,product_ncc
+          ORDER BY active_orders_affected DESC, active_lines DESC, ma_sanpham
+          '@ | Set-Content -Encoding UTF8 "audit/product-top.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/product-top.sql" -OutputDirectory "audit/product-top"
+          Write-Host "=== RESULT-PRODUCT-TOP ==="
+          Get-Content "audit/product-top/result.csv" | Select-Object -First 205
+          @'
+          SELECT TOP(50) dh.so_po, dh.sochungtu, dh.trangthai,
+           sp.ma_sanpham, sp.nhacungung AS product_ncc,
+           l.md_doitackinhdoanh_id AS order_line_ncc,
+           CASE WHEN sp.nhacungung IS NOT NULL AND vs.md_doitackinhdoanh_id IS NULL THEN N'BROKEN' ELSE N'VALID_OR_EMPTY' END AS product_ncc_state,
+           l.sl_dathang
+          FROM dbo.c_danhsachdathang dh
+          JOIN dbo.c_dongdsdh l ON l.c_danhsachdathang_id=dh.c_danhsachdathang_id
+          JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=l.md_sanpham_id
+          LEFT JOIN dbo.md_doitackinhdoanh vs ON vs.md_doitackinhdoanh_id=sp.nhacungung
+          WHERE dh.so_po=N'001/HABITAT HOME DECOR-26'
+          ORDER BY sp.ma_sanpham
+          '@ | Set-Content -Encoding UTF8 "audit/habitat.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/habitat.sql" -OutputDirectory "audit/habitat"
+          Write-Host "=== RESULT-HABITAT ==="
+          Get-Content "audit/habitat/result.csv" | Select-Object -First 205
