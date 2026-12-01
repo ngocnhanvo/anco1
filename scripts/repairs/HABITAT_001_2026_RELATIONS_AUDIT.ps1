@@ -20,7 +20,7 @@ try {
     $ds=New-Object System.Data.DataSet
     $adapter=New-Object System.Data.SqlClient.SqlDataAdapter($cmd)
     [void]$adapter.Fill($ds)
-    $names=@('OVERALL','GROUPS','ORPHAN_LINKS','PRODUCT_ROOT_RAW','PO_PRODUCT_MAP','VT_BACKUP_MISMATCHES','BOM_24_CHECK','24_MATERIAL_LINEAGE','DUPLICATE_LINES','FOUR_PO_MISSING_DIRECT_LSX','VT_PARENT_CDH_MISMATCH','ALL_ORDER_LSX','PRODUCT_CLASSIFICATIONS','MISSING_ITEMS_VENDOR_BOM')
+    $names=@('OVERALL','GROUPS','ORPHAN_LINKS','PRODUCT_ROOT_RAW','PO_PRODUCT_MAP','VT_BACKUP_MISMATCHES','BOM_24_CHECK','24_MATERIAL_LINEAGE','DUPLICATE_LINES','FOUR_PO_MISSING_DIRECT_LSX','VT_PARENT_CDH_MISMATCH','ALL_ORDER_LSX','PRODUCT_CLASSIFICATIONS','MISSING_ITEMS_VENDOR_BOM','ALL_PO_VENDOR_BOM_COMPARISON')
     if ($ds.Tables.Count -ne $names.Count) { throw "Unexpected result set count $($ds.Tables.Count)" }
     for($i=0;$i -lt $names.Count;$i++){
         $table=$ds.Tables[$i]
