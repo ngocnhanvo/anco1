@@ -1,0 +1,61 @@
+name: Anco1 - one-off read-only order warehouse stage audit
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/anco1-order-kho-stage-audit-oneoff.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect stage references with read-only SQL
+        shell: pwsh
+        env:
+          ANCO1_SQL_SERVER: ${{ secrets.ANCO1_SQL_SERVER }}
+          ANCO1_SQL_DATABASE: ${{ secrets.ANCO1_SQL_DATABASE }}
+          ANCO1_SQL_USER: ${{ secrets.ANCO1_SQL_USER }}
+          ANCO1_SQL_PASSWORD: ${{ secrets.ANCO1_SQL_PASSWORD }}
+        run: |
+          New-Item -ItemType Directory -Force -Path audit | Out-Null
+          @'
+          SELECT TOP (70) v.kind,v.soct,v.order_ref,v.order_code,v.lsx_ref,v.status,v.eff_date
+          FROM (
+           SELECT N'PNKNB' kind,sochungtu soct,donhang_thamchieu order_ref,sctdathang order_code,CONVERT(nvarchar(100),md_lenhsanxuat_id) lsx_ref,trangthai status,ngayhieuluc eff_date FROM dbo.md_nhapkhonb
+           UNION ALL SELECT N'PXKNB',sochungtu,donhang_thamchieu,sctdathang,CONVERT(nvarchar(100),md_lenhsanxuat_id),trangthai,ngayhieuluc FROM dbo.md_xuatkhonb
+           UNION ALL SELECT N'PNKTON',sochungtu,donhang_thamchieu,sctdathang,CONVERT(nvarchar(100),md_lenhsanxuat_id),trangthai,ngayhieuluc FROM dbo.md_nhapkhoton
+           UNION ALL SELECT N'PNKPX',sochungtu,donhang_thamchieu,sctdathang,CONVERT(nvarchar(100),md_dondathangphanxuong_id),trangthai,ngaytao FROM dbo.md_nhapkho_px
+           UNION ALL SELECT N'PNKNCC',sochungtu,donhang_thamchieu,sctdathang,N'',trangthai,ngayhieuluc FROM dbo.md_nhapkho_ncc
+           UNION ALL SELECT N'PVC',sochungtu,donhang_thamchieu,sctdathang,chungtu_lenhsx,md_trangthai_id,ngayhieuluc FROM dbo.md_vanchuyennoibo
+          ) v
+          WHERE v.order_ref LIKE N'%2867/26%' OR v.order_code LIKE N'%2867/26%' OR v.order_ref LIKE N'%HABITAT HOME DECOR-26%' OR v.lsx_ref LIKE N'%00385/26%'
+          ORDER BY v.kind,v.soct
+          '@ | Set-Content -Encoding UTF8 "audit/sample-docs.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/sample-docs.sql" -OutputDirectory "audit/sample-docs"
+          Write-Host "=== RESULT-SAMPLE-DOCS ==="
+          Get-Content "audit/sample-docs/result.csv" | Select-Object -First 80
+          @'
+          SELECT TOP (70) g.md_kho_giaodich_id,g.donhang,g.lsx,g.dongnhapxuat,g.dongvanchuyen,
+           g.dongsanxuat,g.kieuchuyen,g.soluong_dichchuyen,g.ngaychuyen
+          FROM dbo.md_kho_giaodich g
+          WHERE g.donhang LIKE N'%2867/26%' OR g.donhang LIKE N'%HABITAT HOME DECOR-26%' OR g.lsx LIKE N'%00385/26%'
+             OR g.dongnhapxuat IN (SELECT c.md_nhapkhonb_cdh_id FROM dbo.md_nhapkhonb_cdh c JOIN dbo.md_nhapkhonb n ON n.md_nhapkhonb_id=c.md_nhapkhonb_id WHERE n.donhang_thamchieu LIKE N'%2867/26%')
+             OR g.dongvanchuyen IN (SELECT c.md_vanchuyennoibo_cdvc_id FROM dbo.md_vanchuyennoibo_cdvc c JOIN dbo.md_vanchuyennoibo n ON n.md_vanchuyennoibo_id=c.md_vanchuyennoibo_id WHERE n.donhang_thamchieu LIKE N'%2867/26%')
+          ORDER BY g.ngaychuyen DESC
+          '@ | Set-Content -Encoding UTF8 "audit/sample-transactions.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/sample-transactions.sql" -OutputDirectory "audit/sample-transactions"
+          Write-Host "=== RESULT-SAMPLE-TRANSACTIONS ==="
+          Get-Content "audit/sample-transactions/result.csv" | Select-Object -First 80
+          @'
+          SELECT TOP (70) l.sochungtu AS lsx_number,l.md_lenhsanxuat_id,l.c_kehoachdathang_id,
+           l.donhang_thamchieu,l.md_dondathangphanxuong_id,l.md_trangthai_id
+          FROM dbo.md_lenhsanxuat l WHERE l.sochungtu=N'LSX/00385/26' OR l.donhang_thamchieu LIKE N'%2867/26%'
+          ORDER BY l.sochungtu
+          '@ | Set-Content -Encoding UTF8 "audit/sample-lsx.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/sample-lsx.sql" -OutputDirectory "audit/sample-lsx"
+          Write-Host "=== RESULT-SAMPLE-LSX ==="
+          Get-Content "audit/sample-lsx/result.csv" | Select-Object -First 80
