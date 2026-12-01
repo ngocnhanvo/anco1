@@ -164,3 +164,41 @@ SELECT 'DUPLICATE_BACKUP',b.md_lenhsanxuat_tosx_id,b.sp1,b.sp2,b.sp3,p.ma_sanpha
 FROM dbo.md_lenhsanxuat_tosx_vattuBackup b JOIN dbo.md_sanpham p ON p.md_sanpham_id=b.vt
 WHERE b.md_lenhsanxuat_id=@LSXId AND ((b.sp1=@RootCode AND b.sp2=@RootCode) OR (b.sp1=@RawCode AND b.sp2=@RootCode))
 GROUP BY b.md_lenhsanxuat_tosx_id,b.sp1,b.sp2,b.sp3,p.ma_sanpham HAVING COUNT_BIG(*)>1;
+
+/* 9: Investigate the order lines lacking a direct LSX product entry: stock vs purchase vs incomplete planning. */
+SELECT p.ma_sanpham AS product_code,
+  d.sl_dathang,d.sl_conlai,d.sl_hanngach,d.sl_giamhanngach,d.sl_dagiao,d.sl_nhaphang,
+  p.sanpham,p.ban_thanhpham,p.vattu,p.muangoai,p.phongbanId,
+  d.md_doitackinhdoanh_id AS po_vendor_id,d.md_sanpham_bom_id AS po_bom_id,
+  (SELECT COUNT_BIG(*) FROM dbo.c_kehoachdathang_cdhcd c
+      WHERE c.c_kehoachdathang_id='bc3edf77e4e840cab3fb753f617fb117' AND c.md_sanpham_id=p.md_sanpham_id) AS plan_distribution_rows,
+  (SELECT SUM(CONVERT(decimal(22,5),ISNULL(c.sl_candat,0))) FROM dbo.c_kehoachdathang_cdhcd c
+      WHERE c.c_kehoachdathang_id='bc3edf77e4e840cab3fb753f617fb117' AND c.md_sanpham_id=p.md_sanpham_id) AS plan_distribution_qty,
+  (SELECT COUNT_BIG(*) FROM dbo.c_kehoachdathang_dhncc_cdh c
+      WHERE c.c_kehoachdathang_id='bc3edf77e4e840cab3fb753f617fb117' AND c.md_sanpham_id=p.md_sanpham_id) AS plan_buy_rows,
+  (SELECT SUM(CONVERT(decimal(22,5),ISNULL(c.soluong,0))) FROM dbo.c_kehoachdathang_dhncc_cdh c
+      WHERE c.c_kehoachdathang_id='bc3edf77e4e840cab3fb753f617fb117' AND c.md_sanpham_id=p.md_sanpham_id) AS plan_buy_qty,
+  (SELECT COUNT_BIG(*) FROM dbo.c_kehoachdathang_dhcpx_cdh c
+      WHERE c.c_kehoachdathang_id='bc3edf77e4e840cab3fb753f617fb117' AND c.md_sanpham_id=p.md_sanpham_id) AS plan_workshop_rows,
+  (SELECT SUM(CONVERT(decimal(22,5),ISNULL(c.soluong,0))) FROM dbo.c_kehoachdathang_dhcpx_cdh c
+      WHERE c.c_kehoachdathang_id='bc3edf77e4e840cab3fb753f617fb117' AND c.md_sanpham_id=p.md_sanpham_id) AS plan_workshop_qty,
+  (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_cdh c WHERE c.md_lenhsanxuat_id=@LSXId AND c.macuoi=p.ma_sanpham) AS lsx_descendant_lines
+FROM dbo.c_dongdsdh d JOIN dbo.md_sanpham p ON p.md_sanpham_id=d.md_sanpham_id
+WHERE d.c_danhsachdathang_id=@OrderId
+ AND NOT EXISTS (SELECT 1 FROM dbo.md_lenhsanxuat_tosx_cdh c WHERE c.md_lenhsanxuat_id=@LSXId AND c.md_sanpham_id=p.md_sanpham_id)
+ORDER BY p.ma_sanpham;
+
+/* 10: Material lineage to an existing parent CDH within same workshop (diagnostic; distinct from FK audit). */
+SELECT 'VT_WITHOUT_PARENT_CDH' AS finding, v.sp1,v.sp2,v.sp3,sp.ma_sanpham AS material_code,
+       v.md_lenhsanxuat_tosx_id AS group_id, COUNT_BIG(*) AS rows_count
+FROM dbo.md_lenhsanxuat_tosx_vattu v
+LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=v.md_sanpham_id
+WHERE v.md_lenhsanxuat_id=@LSXId
+ AND NOT EXISTS (
+    SELECT 1 FROM dbo.md_lenhsanxuat_tosx_cdh c
+    JOIN dbo.md_sanpham p ON p.md_sanpham_id=c.md_sanpham_id
+    WHERE c.md_lenhsanxuat_id=@LSXId AND c.md_lenhsanxuat_tosx_id=v.md_lenhsanxuat_tosx_id
+      AND p.ma_sanpham=v.sp1 AND (c.macuoi=v.sp2 OR (v.sp1=v.sp2 AND c.sp1=v.sp1))
+ )
+GROUP BY v.sp1,v.sp2,v.sp3,sp.ma_sanpham,v.md_lenhsanxuat_tosx_id
+ORDER BY rows_count DESC,sp1;
