@@ -90,6 +90,18 @@ Ngày đối chiếu SQL chỉ đọc: **01/12/2026**. Không sửa dữ liệu 
 - Cả bốn đều có `md_sanpham.nhacungung` và `c_dongdsdh.md_doitackinhdoanh_id` tham chiếu **NCC không tồn tại**, BOM trên dòng PO đang rỗng. **Không thể suy ra NCC là nguyên nhân duy nhất**: trong 39 dòng **đã** có LSX, có **24** dòng NCC master+PO đều mồ côi và **14** dòng PO NCC mồ côi nhưng master không gán NCC.
 - **Kết luận:** các liên kết vật tư/backup hiện có là nhất quán về khóa và 24 số lượng sửa bù, nhưng **đơn HABITAT chưa hoàn chỉnh về mặt nghiệp vụ** do bốn mã chưa có LSX trực tiếp. Không tự chèn bốn mã này hoặc chế BOM cho hai mã thiếu; cần làm rõ luồng tạo LSX và nguồn BOM rồi mới quyết định phục hồi. Chỉ audit, không đổi dữ liệu trong các lượt này.
 
+## Rà soát màn hình vật tư HABITAT (01/12/2026)
+
+Ảnh màn hình user chụp ở tab **Tổng vật tư** thuộc module `MD_02_VatTuTrongToSXKeHoach2` (menu Kế hoạch sản xuất). Module dùng `vtsx.md_lenhsanxuat_tosx_id='@id'`, tổng hợp theo **mã vật tư**, không theo `sp1`/mã thành phẩm. Gõ `42-04600-CW...` vào ô **Mã Vật Tư** sẽ không khớp 18 mã vật tư trực tiếp `001-...`, `003-...`, `011-...`, `013-...`; cần bỏ bộ lọc mã thành phẩm và lọc bằng mã nguyên vật liệu nếu muốn xem các dòng.
+
+Kiểm tra DB: tổ `148ccf5ec6ad426497b1285c9ef0f1f7` (STT 9999) có **18** vật tư trực tiếp thành phẩm `42-04600-CW-16`; tổ `e902f9c904df46b4bbf3f89da291fa41` (STT 9998) có **6** vật tư BTP `42-04600-CW`; cả 24 dòng `vattu=1`, `laVT=1`, `hoatdong=1`. Kết quả NULL từ một log trước là lỗi định dạng `DBNull` trong PowerShell, không phải dữ liệu bị NULL.
+
+**Phát hiện lỗi liên kết thật:** dòng `md_lenhsanxuat_tosx_cdh` cho BTP thô thiếu `lsxCT`, nhưng dòng thành phẩm cha đã có `lsxCT=LSX/00839/26` tham chiếu `md_lenhsanxuat2`. Do `MD_01_LenhSanXuatKHVT` (Vật tư cần) nối `vt -> cdh -> md_lenhsanxuat2`, 6 vật tư BTP không được tính qua JOIN này.
+
+**Sửa DB TEST đã thành công:** [run 46591180921](https://github.com/ngocnhanvo/anco1/actions/runs/46591180921) — cập nhật duy nhất `lsxCT` BTP kế thừa từ cha; transaction COMMIT, kiểm tra **6/6** VT BTP nối qua `md_lenhsanxuat2`. Không thêm/xóa dòng VT, không thay chứng từ kho. Script phục hồi chính đã bổ sung sao chép `existing.lsxCT` khi tạo dòng BTP; script VERIFY bổ sung kiểm tra hậu điều kiện.
+
+**Hạn chế:** Chưa có kiểm thử trực tiếp trình duyệt/log yêu cầu HTTP của ảnh chụp. Lỗi `notData(404)` có thể đến từ nhánh `oper_action=noSel` trong handler, nhưng không được kết luận đó chính là nguyên nhân ảnh chụp nếu thiếu request thực tế. Xóa bộ lọc **Mã Vật Tư** và chọn lại tổ để kiểm tra 18 dòng trên UI.
+
 ## Phạm vi và hạn chế
 
 - SQL **đã thực thi thành công trên DB được chủ dự án xác nhận là TEST** (run 46586117136), **chưa phát hành lên production**.
