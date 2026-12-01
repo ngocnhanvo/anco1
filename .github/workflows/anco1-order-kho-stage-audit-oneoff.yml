@@ -23,39 +23,180 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path audit | Out-Null
           @'
-          SELECT TOP (70) v.kind,v.soct,v.order_ref,v.order_code,v.lsx_ref,v.status,v.eff_date
-          FROM (
-           SELECT N'PNKNB' kind,sochungtu soct,donhang_thamchieu order_ref,sctdathang order_code,CONVERT(nvarchar(100),md_lenhsanxuat_id) lsx_ref,trangthai status,ngayhieuluc eff_date FROM dbo.md_nhapkhonb
-           UNION ALL SELECT N'PXKNB',sochungtu,donhang_thamchieu,sctdathang,CONVERT(nvarchar(100),md_lenhsanxuat_id),trangthai,ngayhieuluc FROM dbo.md_xuatkhonb
-           UNION ALL SELECT N'PNKTON',sochungtu,donhang_thamchieu,sctdathang,CONVERT(nvarchar(100),md_lenhsanxuat_id),trangthai,ngayhieuluc FROM dbo.md_nhapkhoton
-           UNION ALL SELECT N'PNKPX',sochungtu,donhang_thamchieu,sctdathang,CONVERT(nvarchar(100),md_dondathangphanxuong_id),trangthai,ngaytao FROM dbo.md_nhapkho_px
+          WITH affected AS (
+           SELECT dh.c_danhsachdathang_id AS order_id, dh.so_po, dh.sochungtu
+           FROM dbo.c_danhsachdathang dh
+           WHERE dh.trangthai=N'HIEULUC'
+           AND EXISTS (
+            SELECT 1 FROM dbo.c_dongdsdh l
+            JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=l.md_sanpham_id
+            LEFT JOIN dbo.md_doitackinhdoanh v ON v.md_doitackinhdoanh_id=sp.nhacungung
+            WHERE l.c_danhsachdathang_id=dh.c_danhsachdathang_id
+             AND NULLIF(LTRIM(RTRIM(sp.nhacungung)),N'') IS NOT NULL
+             AND v.md_doitackinhdoanh_id IS NULL
+           )
+          ), docs AS (
+           SELECT N'PNKNB' AS type,sochungtu AS doc_number,donhang_thamchieu AS ref_po,sctdathang AS ref_internal,N'' AS ref_id,trangthai AS status,ngayhieuluc AS effective_date FROM dbo.md_nhapkhonb
+           UNION ALL SELECT N'PXKNB',sochungtu,donhang_thamchieu,sctdathang,N'',trangthai,ngayhieuluc FROM dbo.md_xuatkhonb
+           UNION ALL SELECT N'PNKTON',sochungtu,donhang_thamchieu,sctdathang,N'',trangthai,ngayhieuluc FROM dbo.md_nhapkhoton
+           UNION ALL SELECT N'PNKPX',sochungtu,donhang_thamchieu,sctdathang,N'',trangthai,CONVERT(datetime,NULL) FROM dbo.md_nhapkho_px
            UNION ALL SELECT N'PNKNCC',sochungtu,donhang_thamchieu,sctdathang,N'',trangthai,ngayhieuluc FROM dbo.md_nhapkho_ncc
-           UNION ALL SELECT N'PVC',sochungtu,donhang_thamchieu,sctdathang,chungtu_lenhsx,md_trangthai_id,ngayhieuluc FROM dbo.md_vanchuyennoibo
-          ) v
-          WHERE v.order_ref LIKE N'%2867/26%' OR v.order_code LIKE N'%2867/26%' OR v.order_ref LIKE N'%HABITAT HOME DECOR-26%' OR v.lsx_ref LIKE N'%00385/26%'
-          ORDER BY v.kind,v.soct
+           UNION ALL SELECT N'PVC',sochungtu,donhang_thamchieu,sctdathang,N'',md_trangthai_id,ngayhieuluc FROM dbo.md_vanchuyennoibo
+           UNION ALL SELECT N'XUATBAN',sochungtu,donhang_thamchieu,sctdathang,c_danhsachdathang_id,trangthai,ngayhieuluc FROM dbo.md_xuatban
+          ), per_order AS (
+           SELECT a.order_id,a.so_po,a.sochungtu,
+            COUNT(d.doc_number) AS total_warehouse_docs,
+            SUM(CASE WHEN d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS effective_docs,
+            SUM(CASE WHEN d.effective_date IS NOT NULL THEN 1 ELSE 0 END) AS dated_effective_docs,
+            SUM(CASE WHEN d.type=N'PVC' THEN 1 ELSE 0 END) AS pvc_count,
+            SUM(CASE WHEN d.type=N'PNKNB' THEN 1 ELSE 0 END) AS pnknb_count,
+            SUM(CASE WHEN d.type=N'PXKNB' THEN 1 ELSE 0 END) AS pxknb_count,
+            SUM(CASE WHEN d.type=N'PNKTON' THEN 1 ELSE 0 END) AS pnkton_count,
+            SUM(CASE WHEN d.type=N'PNKPX' THEN 1 ELSE 0 END) AS pnkpx_count,
+            SUM(CASE WHEN d.type=N'PNKNCC' THEN 1 ELSE 0 END) AS pnkncc_count,
+            SUM(CASE WHEN d.type=N'XUATBAN' THEN 1 ELSE 0 END) AS xuatban_count,
+            SUM(CASE WHEN d.type=N'PVC' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS pvc_effective,
+            SUM(CASE WHEN d.type=N'PNKNB' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS pnknb_effective,
+            SUM(CASE WHEN d.type=N'PXKNB' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS pxknb_effective,
+            SUM(CASE WHEN d.type=N'PNKTON' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS pnkton_effective,
+            SUM(CASE WHEN d.type=N'PNKPX' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS pnkpx_effective,
+            SUM(CASE WHEN d.type=N'PNKNCC' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS pnkncc_effective,
+            SUM(CASE WHEN d.type=N'XUATBAN' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS xuatban_effective
+           FROM affected a
+           LEFT JOIN docs d ON d.ref_po=a.so_po OR d.ref_internal=a.sochungtu OR d.ref_id=a.order_id
+           GROUP BY a.order_id,a.so_po,a.sochungtu
+          )
+          SELECT
+           COUNT_BIG(*) AS affected_orders,
+           SUM(CASE WHEN total_warehouse_docs>0 THEN 1 ELSE 0 END) AS any_warehouse_docs,
+           SUM(CASE WHEN total_warehouse_docs=0 THEN 1 ELSE 0 END) AS no_warehouse_docs,
+           SUM(CASE WHEN effective_docs>0 THEN 1 ELSE 0 END) AS effective_warehouse_orders,
+           SUM(CASE WHEN effective_docs=0 AND total_warehouse_docs>0 THEN 1 ELSE 0 END) AS documents_only_no_effective,
+           SUM(CASE WHEN pvc_count>0 THEN 1 ELSE 0 END) AS orders_have_pvc,
+           SUM(CASE WHEN pnknb_count>0 THEN 1 ELSE 0 END) AS orders_have_pnknb,
+           SUM(CASE WHEN pxknb_count>0 THEN 1 ELSE 0 END) AS orders_have_pxknb,
+           SUM(CASE WHEN pnkton_count>0 THEN 1 ELSE 0 END) AS orders_have_pnkton,
+           SUM(CASE WHEN pnkpx_count>0 THEN 1 ELSE 0 END) AS orders_have_pnkpx,
+           SUM(CASE WHEN pnkncc_count>0 THEN 1 ELSE 0 END) AS orders_have_pnkncc,
+           SUM(CASE WHEN xuatban_count>0 THEN 1 ELSE 0 END) AS orders_have_xuatban,
+           SUM(pvc_count) AS total_pvc,
+           SUM(pnknb_count) AS total_pnknb,
+           SUM(pxknb_count) AS total_pxknb,
+           SUM(pnkton_count) AS total_pnkton,
+           SUM(pnkpx_count) AS total_pnkpx,
+           SUM(pnkncc_count) AS total_pnkncc,
+           SUM(xuatban_count) AS total_xuatban
+          FROM per_order
+          '@ | Set-Content -Encoding UTF8 "audit/overview.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/overview.sql" -OutputDirectory "audit/overview"
+          Write-Host "=== RESULT-OVERVIEW ==="
+          Get-Content "audit/overview/result.csv" | Select-Object -First 110
+          @'
+          WITH affected AS (
+           SELECT dh.c_danhsachdathang_id AS order_id, dh.so_po, dh.sochungtu
+           FROM dbo.c_danhsachdathang dh
+           WHERE dh.trangthai=N'HIEULUC'
+           AND EXISTS (
+            SELECT 1 FROM dbo.c_dongdsdh l
+            JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=l.md_sanpham_id
+            LEFT JOIN dbo.md_doitackinhdoanh v ON v.md_doitackinhdoanh_id=sp.nhacungung
+            WHERE l.c_danhsachdathang_id=dh.c_danhsachdathang_id
+             AND NULLIF(LTRIM(RTRIM(sp.nhacungung)),N'') IS NOT NULL
+             AND v.md_doitackinhdoanh_id IS NULL
+           )
+          ), docs AS (
+           SELECT N'PNKNB' AS type,sochungtu AS doc_number,donhang_thamchieu AS ref_po,sctdathang AS ref_internal,N'' AS ref_id,trangthai AS status,ngayhieuluc AS effective_date FROM dbo.md_nhapkhonb
+           UNION ALL SELECT N'PXKNB',sochungtu,donhang_thamchieu,sctdathang,N'',trangthai,ngayhieuluc FROM dbo.md_xuatkhonb
+           UNION ALL SELECT N'PNKTON',sochungtu,donhang_thamchieu,sctdathang,N'',trangthai,ngayhieuluc FROM dbo.md_nhapkhoton
+           UNION ALL SELECT N'PNKPX',sochungtu,donhang_thamchieu,sctdathang,N'',trangthai,CONVERT(datetime,NULL) FROM dbo.md_nhapkho_px
+           UNION ALL SELECT N'PNKNCC',sochungtu,donhang_thamchieu,sctdathang,N'',trangthai,ngayhieuluc FROM dbo.md_nhapkho_ncc
+           UNION ALL SELECT N'PVC',sochungtu,donhang_thamchieu,sctdathang,N'',md_trangthai_id,ngayhieuluc FROM dbo.md_vanchuyennoibo
+           UNION ALL SELECT N'XUATBAN',sochungtu,donhang_thamchieu,sctdathang,c_danhsachdathang_id,trangthai,ngayhieuluc FROM dbo.md_xuatban
+          ), per_order AS (
+           SELECT a.order_id,a.so_po,a.sochungtu,
+            COUNT(d.doc_number) AS total_warehouse_docs,
+            SUM(CASE WHEN d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS effective_docs,
+            SUM(CASE WHEN d.effective_date IS NOT NULL THEN 1 ELSE 0 END) AS dated_effective_docs,
+            SUM(CASE WHEN d.type=N'PVC' THEN 1 ELSE 0 END) AS pvc_count,
+            SUM(CASE WHEN d.type=N'PNKNB' THEN 1 ELSE 0 END) AS pnknb_count,
+            SUM(CASE WHEN d.type=N'PXKNB' THEN 1 ELSE 0 END) AS pxknb_count,
+            SUM(CASE WHEN d.type=N'PNKTON' THEN 1 ELSE 0 END) AS pnkton_count,
+            SUM(CASE WHEN d.type=N'PNKPX' THEN 1 ELSE 0 END) AS pnkpx_count,
+            SUM(CASE WHEN d.type=N'PNKNCC' THEN 1 ELSE 0 END) AS pnkncc_count,
+            SUM(CASE WHEN d.type=N'XUATBAN' THEN 1 ELSE 0 END) AS xuatban_count,
+            SUM(CASE WHEN d.type=N'PVC' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS pvc_effective,
+            SUM(CASE WHEN d.type=N'PNKNB' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS pnknb_effective,
+            SUM(CASE WHEN d.type=N'PXKNB' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS pxknb_effective,
+            SUM(CASE WHEN d.type=N'PNKTON' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS pnkton_effective,
+            SUM(CASE WHEN d.type=N'PNKPX' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS pnkpx_effective,
+            SUM(CASE WHEN d.type=N'PNKNCC' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS pnkncc_effective,
+            SUM(CASE WHEN d.type=N'XUATBAN' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS xuatban_effective
+           FROM affected a
+           LEFT JOIN docs d ON d.ref_po=a.so_po OR d.ref_internal=a.sochungtu OR d.ref_id=a.order_id
+           GROUP BY a.order_id,a.so_po,a.sochungtu
+          )
+          SELECT so_po,sochungtu,
+           CASE WHEN total_warehouse_docs=0 THEN N'CHUA_CO_PHIEU_KHO'
+                WHEN effective_docs>0 THEN N'DA_HIEU_LUC_CHUNG_TU_KHO'
+                ELSE N'CO_PHIEU_CHUA_HIEU_LUC' END AS warehouse_stage,
+           total_warehouse_docs,effective_docs,
+           pvc_count,pvc_effective,pnknb_count,pnknb_effective,pxknb_count,pxknb_effective,
+           pnkton_count,pnkton_effective,pnkpx_count,pnkpx_effective,pnkncc_count,pnkncc_effective,xuatban_count,xuatban_effective
+          FROM per_order
+          ORDER BY CASE WHEN total_warehouse_docs=0 THEN 2 WHEN effective_docs>0 THEN 0 ELSE 1 END, so_po
+          '@ | Set-Content -Encoding UTF8 "audit/by-order.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/by-order.sql" -OutputDirectory "audit/by-order"
+          Write-Host "=== RESULT-BY-ORDER ==="
+          Get-Content "audit/by-order/result.csv" | Select-Object -First 140
+          @'
+          WITH affected AS (
+           SELECT dh.c_danhsachdathang_id AS order_id, dh.so_po, dh.sochungtu
+           FROM dbo.c_danhsachdathang dh
+           WHERE dh.trangthai=N'HIEULUC'
+           AND EXISTS (
+            SELECT 1 FROM dbo.c_dongdsdh l
+            JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=l.md_sanpham_id
+            LEFT JOIN dbo.md_doitackinhdoanh v ON v.md_doitackinhdoanh_id=sp.nhacungung
+            WHERE l.c_danhsachdathang_id=dh.c_danhsachdathang_id
+             AND NULLIF(LTRIM(RTRIM(sp.nhacungung)),N'') IS NOT NULL
+             AND v.md_doitackinhdoanh_id IS NULL
+           )
+          ), docs AS (
+           SELECT N'PNKNB' AS type,sochungtu AS doc_number,donhang_thamchieu AS ref_po,sctdathang AS ref_internal,N'' AS ref_id,trangthai AS status,ngayhieuluc AS effective_date FROM dbo.md_nhapkhonb
+           UNION ALL SELECT N'PXKNB',sochungtu,donhang_thamchieu,sctdathang,N'',trangthai,ngayhieuluc FROM dbo.md_xuatkhonb
+           UNION ALL SELECT N'PNKTON',sochungtu,donhang_thamchieu,sctdathang,N'',trangthai,ngayhieuluc FROM dbo.md_nhapkhoton
+           UNION ALL SELECT N'PNKPX',sochungtu,donhang_thamchieu,sctdathang,N'',trangthai,CONVERT(datetime,NULL) FROM dbo.md_nhapkho_px
+           UNION ALL SELECT N'PNKNCC',sochungtu,donhang_thamchieu,sctdathang,N'',trangthai,ngayhieuluc FROM dbo.md_nhapkho_ncc
+           UNION ALL SELECT N'PVC',sochungtu,donhang_thamchieu,sctdathang,N'',md_trangthai_id,ngayhieuluc FROM dbo.md_vanchuyennoibo
+           UNION ALL SELECT N'XUATBAN',sochungtu,donhang_thamchieu,sctdathang,c_danhsachdathang_id,trangthai,ngayhieuluc FROM dbo.md_xuatban
+          ), per_order AS (
+           SELECT a.order_id,a.so_po,a.sochungtu,
+            COUNT(d.doc_number) AS total_warehouse_docs,
+            SUM(CASE WHEN d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS effective_docs,
+            SUM(CASE WHEN d.effective_date IS NOT NULL THEN 1 ELSE 0 END) AS dated_effective_docs,
+            SUM(CASE WHEN d.type=N'PVC' THEN 1 ELSE 0 END) AS pvc_count,
+            SUM(CASE WHEN d.type=N'PNKNB' THEN 1 ELSE 0 END) AS pnknb_count,
+            SUM(CASE WHEN d.type=N'PXKNB' THEN 1 ELSE 0 END) AS pxknb_count,
+            SUM(CASE WHEN d.type=N'PNKTON' THEN 1 ELSE 0 END) AS pnkton_count,
+            SUM(CASE WHEN d.type=N'PNKPX' THEN 1 ELSE 0 END) AS pnkpx_count,
+            SUM(CASE WHEN d.type=N'PNKNCC' THEN 1 ELSE 0 END) AS pnkncc_count,
+            SUM(CASE WHEN d.type=N'XUATBAN' THEN 1 ELSE 0 END) AS xuatban_count,
+            SUM(CASE WHEN d.type=N'PVC' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS pvc_effective,
+            SUM(CASE WHEN d.type=N'PNKNB' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS pnknb_effective,
+            SUM(CASE WHEN d.type=N'PXKNB' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS pxknb_effective,
+            SUM(CASE WHEN d.type=N'PNKTON' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS pnkton_effective,
+            SUM(CASE WHEN d.type=N'PNKPX' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS pnkpx_effective,
+            SUM(CASE WHEN d.type=N'PNKNCC' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS pnkncc_effective,
+            SUM(CASE WHEN d.type=N'XUATBAN' AND d.status=N'HIEULUC' THEN 1 ELSE 0 END) AS xuatban_effective
+           FROM affected a
+           LEFT JOIN docs d ON d.ref_po=a.so_po OR d.ref_internal=a.sochungtu OR d.ref_id=a.order_id
+           GROUP BY a.order_id,a.so_po,a.sochungtu
+          )
+          SELECT TOP (100) a.so_po,a.sochungtu,d.type,d.doc_number,d.status,d.effective_date
+          FROM affected a JOIN docs d ON d.ref_po=a.so_po OR d.ref_internal=a.sochungtu OR d.ref_id=a.order_id
+          WHERE a.so_po IN (N'001/HABITAT HOME DECOR-26',N'001/CHANINTR-26',N'192/POTTERYPOT-26',N'002/VANDER-26')
+          ORDER BY a.so_po,d.type,d.doc_number
           '@ | Set-Content -Encoding UTF8 "audit/sample-docs.sql"
           ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/sample-docs.sql" -OutputDirectory "audit/sample-docs"
           Write-Host "=== RESULT-SAMPLE-DOCS ==="
-          Get-Content "audit/sample-docs/result.csv" | Select-Object -First 80
-          @'
-          SELECT TOP (70) g.md_kho_giaodich_id,g.donhang,g.lsx,g.dongnhapxuat,g.dongvanchuyen,
-           g.dongsanxuat,g.kieuchuyen,g.soluong_dichchuyen,g.ngaychuyen
-          FROM dbo.md_kho_giaodich g
-          WHERE g.donhang LIKE N'%2867/26%' OR g.donhang LIKE N'%HABITAT HOME DECOR-26%' OR g.lsx LIKE N'%00385/26%'
-             OR g.dongnhapxuat IN (SELECT c.md_nhapkhonb_cdh_id FROM dbo.md_nhapkhonb_cdh c JOIN dbo.md_nhapkhonb n ON n.md_nhapkhonb_id=c.md_nhapkhonb_id WHERE n.donhang_thamchieu LIKE N'%2867/26%')
-             OR g.dongvanchuyen IN (SELECT c.md_vanchuyennoibo_cdvc_id FROM dbo.md_vanchuyennoibo_cdvc c JOIN dbo.md_vanchuyennoibo n ON n.md_vanchuyennoibo_id=c.md_vanchuyennoibo_id WHERE n.donhang_thamchieu LIKE N'%2867/26%')
-          ORDER BY g.ngaychuyen DESC
-          '@ | Set-Content -Encoding UTF8 "audit/sample-transactions.sql"
-          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/sample-transactions.sql" -OutputDirectory "audit/sample-transactions"
-          Write-Host "=== RESULT-SAMPLE-TRANSACTIONS ==="
-          Get-Content "audit/sample-transactions/result.csv" | Select-Object -First 80
-          @'
-          SELECT TOP (70) l.sochungtu AS lsx_number,l.md_lenhsanxuat_id,l.c_kehoachdathang_id,
-           l.donhang_thamchieu,l.md_dondathangphanxuong_id,l.md_trangthai_id
-          FROM dbo.md_lenhsanxuat l WHERE l.sochungtu=N'LSX/00385/26' OR l.donhang_thamchieu LIKE N'%2867/26%'
-          ORDER BY l.sochungtu
-          '@ | Set-Content -Encoding UTF8 "audit/sample-lsx.sql"
-          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/sample-lsx.sql" -OutputDirectory "audit/sample-lsx"
-          Write-Host "=== RESULT-SAMPLE-LSX ==="
-          Get-Content "audit/sample-lsx/result.csv" | Select-Object -First 80
+          Get-Content "audit/sample-docs/result.csv" | Select-Object -First 110
