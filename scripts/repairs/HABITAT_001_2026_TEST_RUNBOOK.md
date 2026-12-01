@@ -62,9 +62,21 @@ Ngày đối chiếu SQL chỉ đọc: **01/12/2026**. Không sửa dữ liệu 
 - Trường `noigiaohang` là nơi giao hàng, **không gán BOM ID vào trường này**. Dòng BTP mới kế thừa giá trị nơi giao hàng từ dòng thành phẩm; BOM chỉ ghi vào `bomId`.
 - File `HABITAT_001_2026_TEST_VERIFY.sql` **chỉ đọc**: xuất trạng thái trước/sau và đối chiếu số dòng. Phải lưu kết quả chứng từ kho để so sánh độc lập; query phạm vi theo mã PO/LSX có thể không bắt được giao dịch có khóa tham chiếu khác, vì vậy không thay thế việc đối chiếu kho đầy đủ.
 
+## Kết quả thực thi trên DB do chủ dự án xác nhận là TEST — 01/12/2026
+
+- Chủ dự án xác nhận **DB đang kết nối là DB TEST** và cho phép sửa dữ liệu; không tự coi môi trường này là production chỉ vì tên DB/server thiếu nhãn TEST.
+- [GitHub Actions run 46586117136](https://github.com/ngocnhanvo/anco1/actions/runs/46586117136) **SUCCESS**:
+  - PREVIEW PASS → APPLY PASS → POSTCONDITIONS PASS → SQL transaction COMMIT.
+  - Lệnh SX bổ sung BTP thô số lượng 20, 18 vật tư thành phẩm và 6 vật tư BTP. Phiếu YCM kiểm chứng **142 dòng**.
+  - Snapshot SHA-256 `SELECT *` (phạm vi theo PO/LSX): **3 PVC, 6 PNKNB, 43 dòng giao dịch kho**, toàn bộ fingerprint **không đổi** trước và sau APPLY.
+  - Không tạo lại PO, không hiệu lực lại LSX và không tự tạo kế hoạch mua.
+- File `HABITAT_001_2026_APPLY_TEST.ps1` là công cụ thực thi test bọc **outer transaction**: chạy PREVIEW, APPLY, VERIFY và so sánh fingerprint trước khi COMMIT; lỗi sẽ ROLLBACK.
+- Đây là kết quả **SQL/test data**; chưa phải nghiệm thu các biểu mẫu thực tế trên web; chưa triển khai sửa bù production và không tự sync Azure DevOps.
+- Script sửa bù có kiểm tra chạy lặp nên **không chạy lại trên cùng DB đã phục hồi**.
+
 ## Phạm vi và hạn chế
 
-- SQL là **một phương án sửa bù có điều kiện trên TEST**, **chưa chạy trên DB TEST**, **chưa phát hành lên production**.
+- SQL **đã thực thi thành công trên DB được chủ dự án xác nhận là TEST** (run 46586117136), **chưa phát hành lên production**.
 - Không thêm đơn hàng mới vào production; không tạo mua hàng, không phân bổ tồn kho, không đảo PVC/PNKNB/LSX. Không cập nhật 29 mã thành phẩm khác của PO có NCC lỗi.
 - Không mặc định 24 số lượng BOM chính là **số cần mua**. Kế hoạch mua phải đối trừ tồn, vật tư đã có, đã mua, đã xuất, hạn ngạch trước khi phê duyệt.
 - Script cập nhật phiếu YCM đang SOANTHAO; nếu phiếu này đã vào kế hoạch mua, thay số lượng hoặc có chứng từ phát sinh, **script sẽ từ chối**.
