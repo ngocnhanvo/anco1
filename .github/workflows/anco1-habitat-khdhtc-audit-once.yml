@@ -1,4 +1,4 @@
-name: Anco1 HABITAT MD_01_LenhSanXuatKHDHTC SQL audit
+name: Anco1 HABITAT KHDHTC compare LSX2 workshop and product rows v2
 on:
   push:
     branches: [fix/habitat-001-2026-bom-recovery-test]
@@ -51,7 +51,7 @@ jobs:
           @'
           SELECT c.md_lenhsanxuat_tosx_cdh_id,c.md_lenhsanxuat_id,c.md_lenhsanxuat_tosx_id,c.md_sanpham_id,p.ma_sanpham,
                   c.lsxCT,c.lsxTen,c.sp1,c.macuoi,c.mathaydoi,c.sl_dat,c.sl_chiato,
-                  c.sl_tinhvattu,c.sl_dagiao,c.sl_nhapkho,c.sl_danhapkho,c.md_trangthai_id,
+                  c.sl_tinhvattu,c.sl_dagiao,c.sl_nhapkho,c.sl_danhapkho,
                   g.stt AS group_stt,g.xuongChinh AS group_main,g.xuongPhu AS group_secondary
           FROM dbo.md_lenhsanxuat_tosx_cdh c
           JOIN dbo.md_sanpham p ON p.md_sanpham_id=c.md_sanpham_id
@@ -72,9 +72,36 @@ jobs:
           WHERE lsx2.sochungtu IN (N'LSX/00838/26',N'LSX/00839/26')
           GROUP BY lsx2.sochungtu,sp.ma_sanpham
           ORDER BY lsx2.sochungtu,sp.ma_sanpham
+          '@,
+          @'
+          DECLARE @L varchar(32)=(SELECT md_lenhsanxuat_id FROM dbo.md_lenhsanxuat WHERE sochungtu=N'LSX/00385/26' AND donhang_thamchieu=N'001/HABITAT HOME DECOR-26');
+          SELECT c.md_lenhsanxuat_tosx_cdh_id,p.ma_sanpham,c.md_lenhsanxuat_tosx_id,g.stt,
+                 g.xuongChinh AS group_main,g.xuongPhu AS group_secondary,
+                 p.phongbanId AS assigned_department,c.lsxCT,
+                 l.xuongPhu AS assigned_lsx2_department,l.sochungtu AS assigned_lsx2_document,
+                 c.sl_dat,c.sl_chiato,c.sl_chiato2,c.sl_datncc,c.sl_datncc2,c.sl_danhapkho,
+                 (ISNULL(c.sl_chiato,0)-ISNULL(c.sl_chiato2,0)-ISNULL(c.sl_datncc,0)-ISNULL(c.sl_datncc2,0)) AS expected_screen_qty
+          FROM dbo.md_lenhsanxuat_tosx_cdh c
+          JOIN dbo.md_sanpham p ON p.md_sanpham_id=c.md_sanpham_id
+          LEFT JOIN dbo.md_lenhsanxuat_tosx g ON g.md_lenhsanxuat_tosx_id=c.md_lenhsanxuat_tosx_id
+          LEFT JOIN dbo.md_lenhsanxuat2 l ON l.sochungtu=c.lsxCT
+          WHERE c.md_lenhsanxuat_id=@L AND p.ma_sanpham IN (N'42-04600-CW-16',N'42-04600-CW')
+          ORDER BY p.ma_sanpham
+          '@,
+          @'
+          DECLARE @L varchar(32)=(SELECT md_lenhsanxuat_id FROM dbo.md_lenhsanxuat WHERE sochungtu=N'LSX/00385/26' AND donhang_thamchieu=N'001/HABITAT HOME DECOR-26');
+          SELECT c.lsxCT,l.xuongPhu AS lsx_department,g.xuongPhu AS group_department,
+                 COUNT_BIG(*) AS lines, SUM(CAST(ISNULL(c.sl_chiato,0)-ISNULL(c.sl_chiato2,0)-ISNULL(c.sl_datncc,0)-ISNULL(c.sl_datncc2,0) AS decimal(18,2))) AS needed_qty
+          FROM dbo.md_lenhsanxuat_tosx_cdh c
+          JOIN dbo.md_lenhsanxuat_tosx g ON g.md_lenhsanxuat_tosx_id=c.md_lenhsanxuat_tosx_id
+          LEFT JOIN dbo.md_lenhsanxuat2 l ON l.sochungtu=c.lsxCT
+          WHERE c.md_lenhsanxuat_id=@L
+            AND (l.sochungtu IN (N'LSX/00838/26',N'LSX/00839/26') OR g.stt IN (9998,9999))
+          GROUP BY c.lsxCT,l.xuongPhu,g.xuongPhu
+          ORDER BY c.lsxCT,g.xuongPhu
           '@
           )
-          $names = @('MODULE_SQL','LSX2_LIST','TARGET_CDH','LSX2_PRODUCTS')
+          $names = @('MODULE_SQL','LSX2_LIST','TARGET_CDH','LSX2_PRODUCTS','GROUP_DEPARTMENT_RELATIONS','LSX_DEPARTMENT_AGGREGATE')
           $conn = New-Object System.Data.SqlClient.SqlConnection($b.ConnectionString)
           try {
             $conn.Open()
