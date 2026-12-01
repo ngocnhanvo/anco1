@@ -95,6 +95,16 @@ IF (SELECT COUNT_BIG(*) FROM dbo.md_sanpham_bom_vattu
       AND md_sanpham_id = @RawId AND soluong = 1) <> 1
    THROW 51008, 'Finished-product BOM no longer requires exactly one raw unit', 1;
 
+IF @RootBomId <> (
+    SELECT TOP(1) md_sanpham_bom_id FROM dbo.md_sanpham_bom
+    WHERE md_sanpham_id=@RootId AND ngay_hieuluc<=GETDATE()
+    ORDER BY ngay_hieuluc DESC,ngaytao DESC
+) OR @RawBomId <> (
+    SELECT TOP(1) md_sanpham_bom_id FROM dbo.md_sanpham_bom
+    WHERE md_sanpham_id=@RawId AND ngay_hieuluc<=GETDATE()
+    ORDER BY ngay_hieuluc DESC,ngaytao DESC
+) THROW 51031, 'A newer BOM exists; recalculate the TEST repair plan before applying', 1;
+
 IF EXISTS (SELECT 1 FROM dbo.md_lenhsanxuat_tosx_vattu
     WHERE md_lenhsanxuat_id = @LSXId AND sp1 = @RawCode AND sp2 = @RootCode)
    OR EXISTS (SELECT 1 FROM dbo.md_lenhsanxuat_tosx_vattuBackup
@@ -400,6 +410,29 @@ BEGIN TRY
     WHERE NOT EXISTS (SELECT 1 FROM dbo.c_yeucaumuavt_cdh r
           WHERE r.c_yeucaumuavt_id=@RequestId AND r.md_sanpham_id=m.md_sanpham_id);
     IF @@ROWCOUNT<>7 THROW 51030, 'Expected seven newly added draft request lines', 1;
+
+    -- Transactional postconditions: fail atomically if any required relation was not created.
+    IF (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_cdh
+        WHERE md_lenhsanxuat_id=@LSXId AND md_sanpham_id=@RawId
+          AND md_lenhsanxuat_tosx_id=@GroupId AND sl_dat=@Qty)<>1
+       THROW 51032, 'Postcondition: missing or duplicate raw production line', 1;
+    IF (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_vattu
+        WHERE md_lenhsanxuat_id=@LSXId AND md_lenhsanxuat_tosx_id=@RootGroupId
+          AND sp1=@RootCode AND sp2=@RootCode)<>18
+       THROW 51033, 'Postcondition: direct finished-product materials are incomplete', 1;
+    IF (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_vattu
+        WHERE md_lenhsanxuat_id=@LSXId AND md_lenhsanxuat_tosx_id=@GroupId
+          AND sp1=@RawCode AND sp2=@RootCode)<>6
+       THROW 51034, 'Postcondition: materials of raw product are incomplete', 1;
+    IF EXISTS (
+        SELECT 1 FROM @TotalMaterialDelta m
+        LEFT JOIN dbo.c_nhucauvattu_ycmvt n ON n.md_sanpham_id=m.md_sanpham_id
+           AND n.c_nhucauvattu_id=@NeedId
+        LEFT JOIN dbo.c_yeucaumuavt_cdh r ON r.md_sanpham_id=m.md_sanpham_id
+           AND r.c_yeucaumuavt_id=@RequestId AND r.sapxep IS NULL
+        WHERE n.c_nhucauvattu_ycmvt_id IS NULL OR r.c_yeucaumuavt_cdh_id IS NULL
+           OR r.soluong_yeucau<>CAST(ROUND(n.soluong,2) AS decimal(18,2))
+    ) THROW 51035, 'Postcondition: material needs and draft request are inconsistent', 1;
 
     COMMIT TRANSACTION;
     PRINT 'TEST REPAIR APPLIED. Validate on the TEST UI and compare with the draft clone.';
