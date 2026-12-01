@@ -1,0 +1,109 @@
+name: Anco1 - one-off HABITAT BOM and LSX read-only audit
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/anco1-habitat-raw-bom-inspect-oneoff.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: windows-latest
+    timeout-minutes: 11
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read-only HABITAT product and BOM audit
+        shell: pwsh
+        env:
+          ANCO1_SQL_SERVER: ${{ secrets.ANCO1_SQL_SERVER }}
+          ANCO1_SQL_DATABASE: ${{ secrets.ANCO1_SQL_DATABASE }}
+          ANCO1_SQL_USER: ${{ secrets.ANCO1_SQL_USER }}
+          ANCO1_SQL_PASSWORD: ${{ secrets.ANCO1_SQL_PASSWORD }}
+        run: |
+          New-Item -ItemType Directory -Force -Path audit | Out-Null
+          @'
+          SELECT ma_sanpham,md_sanpham_id,trangthai,nhacungung,phongbanId,md_to_id,md_phanxuong_id,noigiaohang,vattu,sanpham,ban_thanhpham,muangoai,md_donvitinhsanpham_id
+           FROM dbo.md_sanpham WHERE ma_sanpham IN (N'42-04600-CW-16',N'42-04600-CW',N'49-50807-TP-TRA',N'49-50907-TP-TRA',N'49-59800-CP-TRA')
+           ORDER BY ma_sanpham
+          '@ | Set-Content -Encoding UTF8 "audit/products.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/products.sql" -OutputDirectory "audit/products"
+          Write-Host "=== RESULT-PRODUCTS ==="
+          Get-Content "audit/products/result.csv" | Select-Object -First 180
+          @'
+          SELECT b.md_sanpham_bom_id,b.ten_phienban,b.trangthai,b.ngay_hieuluc,b.ngaytao,b.soluong AS bom_qty,
+           p.ma_sanpham AS product_code, v.md_sanpham_id AS raw_id, raw.ma_sanpham AS raw_code, v.soluong AS raw_qty, v.lavt, v.tam
+           FROM dbo.md_sanpham p
+           JOIN dbo.md_sanpham_bom b ON b.md_sanpham_id=p.md_sanpham_id
+           LEFT JOIN dbo.md_sanpham_bom_vattu v ON v.md_sanpham_bom_id=b.md_sanpham_bom_id
+           LEFT JOIN dbo.md_sanpham raw ON raw.md_sanpham_id=v.md_sanpham_id
+           WHERE p.ma_sanpham IN (N'42-04600-CW-16',N'42-04600-CW')
+           ORDER BY p.ma_sanpham,b.ngaytao DESC,raw.ma_sanpham
+          '@ | Set-Content -Encoding UTF8 "audit/bom.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/bom.sql" -OutputDirectory "audit/bom"
+          Write-Host "=== RESULT-BOM ==="
+          Get-Content "audit/bom/result.csv" | Select-Object -First 180
+          @'
+          SELECT l.sochungtu,l.md_lenhsanxuat_id,l.c_kehoachdathang_id,l.md_dondathangphanxuong_id,l.donhang_thamchieu,l.md_trangthai_id,l.ngaytao,l.ngayhoanthanh
+           FROM dbo.md_lenhsanxuat l
+           WHERE l.donhang_thamchieu=N'001/HABITAT HOME DECOR-26' OR l.sochungtu IN (N'LSX/00385/26',N'LSX/00838/26')
+           ORDER BY l.sochungtu
+          '@ | Set-Content -Encoding UTF8 "audit/lsx.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/lsx.sql" -OutputDirectory "audit/lsx"
+          Write-Host "=== RESULT-LSX ==="
+          Get-Content "audit/lsx/result.csv" | Select-Object -First 180
+          @'
+          SELECT TOP(100) lsx.sochungtu,l.md_lenhsanxuat_tosx_id,sp.ma_sanpham,l.md_sanpham_id,l.sl_dat,l.sl_chiato,l.sl_tinhvattu,l.bomId,l.ncc,l.noigiaohang,l.macuoi
+           FROM dbo.md_lenhsanxuat_tosx_cdh l
+           JOIN dbo.md_lenhsanxuat lsx ON lsx.md_lenhsanxuat_id=l.md_lenhsanxuat_id
+           LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=l.md_sanpham_id
+           WHERE (lsx.donhang_thamchieu=N'001/HABITAT HOME DECOR-26' OR lsx.sochungtu IN (N'LSX/00385/26',N'LSX/00838/26'))
+           AND (sp.ma_sanpham IN (N'42-04600-CW-16',N'42-04600-CW',N'49-50807-TP-TRA',N'49-50907-TP-TRA',N'49-59800-CP-TRA') OR l.macuoi LIKE N'42-04600%')
+           ORDER BY lsx.sochungtu,sp.ma_sanpham
+          '@ | Set-Content -Encoding UTF8 "audit/lsx-lines.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/lsx-lines.sql" -OutputDirectory "audit/lsx-lines"
+          Write-Host "=== RESULT-LSX-LINES ==="
+          Get-Content "audit/lsx-lines/result.csv" | Select-Object -First 180
+          @'
+          SELECT TOP(120) k.c_kehoachdathang_id,k.sodonhang,p.ma_sanpham,p.md_sanpham_id,c.c_kehoachdathang_dhcpx_id,c.soluong,c.md_sanpham_bom_id
+           FROM dbo.c_kehoachdathang k JOIN dbo.c_kehoachdathang_dhcpx_cdh c ON c.c_kehoachdathang_id=k.c_kehoachdathang_id
+           JOIN dbo.md_sanpham p ON p.md_sanpham_id=c.md_sanpham_id
+           WHERE k.sodonhang=N'DSDH/2867/26' AND p.ma_sanpham IN (N'42-04600-CW-16',N'42-04600-CW')
+           ORDER BY p.ma_sanpham
+          '@ | Set-Content -Encoding UTF8 "audit/plan-items.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/plan-items.sql" -OutputDirectory "audit/plan-items"
+          Write-Host "=== RESULT-PLAN-ITEMS ==="
+          Get-Content "audit/plan-items/result.csv" | Select-Object -First 180
+          @'
+          SELECT TOP(160) k.c_kehoachdathang_id,k.sodonhang,sp.ma_sanpham,v.md_sanpham_id,v.c_kehoachdathang_dhcpx_id,v.soluong,v.sl_hanngach,v.sl_duyetmua
+           FROM dbo.c_kehoachdathang k JOIN dbo.c_kehoachdathang_dhcpx_vattu v ON v.c_kehoachdathang_id=k.c_kehoachdathang_id
+           LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=v.md_sanpham_id
+           WHERE k.sodonhang=N'DSDH/2867/26'
+           ORDER BY sp.ma_sanpham
+          '@ | Set-Content -Encoding UTF8 "audit/plan-materials.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/plan-materials.sql" -OutputDirectory "audit/plan-materials"
+          Write-Host "=== RESULT-PLAN-MATERIALS ==="
+          Get-Content "audit/plan-materials/result.csv" | Select-Object -First 180
+          @'
+          SELECT TOP(120) lsx.sochungtu,sp.ma_sanpham,v.md_lenhsanxuat_tosx_id,v.soluong,v.sl_daxuat,v.bosung
+           FROM dbo.md_lenhsanxuat_vattu v
+           JOIN dbo.md_lenhsanxuat lsx ON lsx.md_lenhsanxuat_id=v.md_lenhsanxuat_id
+           LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=v.md_sanpham_id
+           WHERE lsx.donhang_thamchieu=N'001/HABITAT HOME DECOR-26' OR lsx.sochungtu=N'LSX/00838/26'
+           ORDER BY lsx.sochungtu,sp.ma_sanpham
+          '@ | Set-Content -Encoding UTF8 "audit/lsx-materials.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/lsx-materials.sql" -OutputDirectory "audit/lsx-materials"
+          Write-Host "=== RESULT-LSX-MATERIALS ==="
+          Get-Content "audit/lsx-materials/result.csv" | Select-Object -First 180
+          @'
+          SELECT TOP(70) d.so_po,d.sochungtu,sp.ma_sanpham,l.sl_dathang,l.sl_conlai,l.md_doitackinhdoanh_id AS order_line_vendor,sp.nhacungung AS product_vendor
+           FROM dbo.c_danhsachdathang d
+           JOIN dbo.c_dongdsdh l ON l.c_danhsachdathang_id=d.c_danhsachdathang_id
+           JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=l.md_sanpham_id
+           WHERE d.so_po=N'001/HABITAT HOME DECOR-26'
+           ORDER BY sp.ma_sanpham
+          '@ | Set-Content -Encoding UTF8 "audit/order-line.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/order-line.sql" -OutputDirectory "audit/order-line"
+          Write-Host "=== RESULT-ORDER-LINE ==="
+          Get-Content "audit/order-line/result.csv" | Select-Object -First 180
