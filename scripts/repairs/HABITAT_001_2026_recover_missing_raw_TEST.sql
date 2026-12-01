@@ -1,6 +1,7 @@
 /*
 HABITAT 001/HABITAT HOME DECOR-26 - surgical TEST-only recovery
-Scope: Missing raw 42-04600-CW from 42-04600-CW-16 (20 units) and its six material demands.
+Scope: 20 raw 42-04600-CW, 18 direct finished-product materials, six raw-product materials;
+repair existing LSX and the existing DRAFT YCM without cloning or duplicating stock.
 Based on read-only SQL inspection, 2026-12-01.
 
 IMPORTANT
@@ -32,7 +33,7 @@ DECLARE @RootBomId varchar(32) = '9A6AA69298D744469182ECF27DB48879';
 DECLARE @RawBomId varchar(32) = 'DF2966792368444FBB44F97972AEF2E4';
 
 DECLARE @OrderId varchar(32), @LSXId varchar(32), @RootId varchar(32),
-        @RawId varchar(32), @GroupId varchar(32), @RequestId varchar(32);
+        @RawId varchar(32), @GroupId varchar(32), @RootGroupId varchar(32), @RequestId varchar(32);
 
 SELECT @OrderId = c_danhsachdathang_id
 FROM dbo.c_danhsachdathang WHERE so_po = @PO AND trangthai = N'HIEULUC';
@@ -48,13 +49,20 @@ WHERE g.md_lenhsanxuat_id = @LSXId
   AND g.xuongChinh = root.phongbanId
   AND g.xuongPhu = raw.phongbanId
   AND g.stt = 9998;
+SELECT @RootGroupId = g.md_lenhsanxuat_tosx_id
+FROM dbo.md_lenhsanxuat_tosx AS g
+JOIN dbo.md_sanpham AS root ON root.md_sanpham_id = @RootId
+WHERE g.md_lenhsanxuat_id = @LSXId
+  AND g.xuongChinh = root.phongbanId
+  AND g.xuongPhu = root.phongbanId
+  AND g.stt = 9999;
 SELECT @RequestId = c_yeucaumuavt_id
 FROM dbo.c_yeucaumuavt WHERE sochungtu = @RequestNo AND c_nhucauvattu_id = @NeedId
   AND md_trangthai_id = N'SOANTHAO'
   AND NULLIF(LTRIM(RTRIM(c_kehoachmuavt_id)),N'') IS NULL;
 
 IF @OrderId IS NULL OR @LSXId IS NULL OR @RootId IS NULL
-   OR @RawId IS NULL OR @GroupId IS NULL OR @RequestId IS NULL
+   OR @RawId IS NULL OR @GroupId IS NULL OR @RootGroupId IS NULL OR @RequestId IS NULL
    THROW 51001, 'Required HABITAT order, LSX, product, group, or draft purchase request is not found', 1;
 
 IF (SELECT COUNT_BIG(*) FROM dbo.c_dongdsdh WHERE c_danhsachdathang_id = @OrderId) <> 43
@@ -89,7 +97,17 @@ IF (SELECT COUNT_BIG(*) FROM dbo.md_sanpham_bom_vattu
 
 IF EXISTS (SELECT 1 FROM dbo.md_lenhsanxuat_tosx_vattu
     WHERE md_lenhsanxuat_id = @LSXId AND sp1 = @RawCode AND sp2 = @RootCode)
+   OR EXISTS (SELECT 1 FROM dbo.md_lenhsanxuat_tosx_vattuBackup
+    WHERE md_lenhsanxuat_id = @LSXId AND sp1 = @RawCode AND sp2 = @RootCode)
    THROW 51009, 'Raw-product material expansion already exists; stop to avoid duplicates', 1;
+
+IF EXISTS (SELECT 1 FROM dbo.md_lenhsanxuat_tosx_vattu
+    WHERE md_lenhsanxuat_id = @LSXId AND md_lenhsanxuat_tosx_id=@RootGroupId
+       AND sp1=@RootCode AND sp2=@RootCode)
+   OR EXISTS (SELECT 1 FROM dbo.md_lenhsanxuat_tosx_vattuBackup
+    WHERE md_lenhsanxuat_id = @LSXId AND md_lenhsanxuat_tosx_id=@RootGroupId
+       AND sp1=@RootCode AND sp2=@RootCode)
+   THROW 51023, 'Finished-product material expansion exists; stop to avoid duplicates', 1;
 
 DECLARE @Materials table (
     md_sanpham_id varchar(32) NOT NULL PRIMARY KEY,
@@ -111,26 +129,78 @@ WHERE bv.md_sanpham_bom_id = @RawBomId AND bv.sanphamId = @RawId
 IF (SELECT COUNT(*) FROM @Materials) <> 6
    THROW 51010, 'Expected exactly six normal raw materials', 1;
 
-IF EXISTS (SELECT 1 FROM @Materials m
-    WHERE NOT EXISTS (SELECT 1 FROM dbo.c_nhucauvattu_ycmvt n
-                      WHERE n.c_nhucauvattu_id = @NeedId AND n.md_sanpham_id=m.md_sanpham_id))
-   THROW 51011, 'At least one of six material demand rows is absent; requires separate handling', 1;
+DECLARE @RootMaterials table (
+    md_sanpham_id varchar(32) NOT NULL PRIMARY KEY,
+    material_code nvarchar(80) NOT NULL,
+    md_donvitinhsanpham_id varchar(32),
+    unit_qty decimal(18,5) NOT NULL,
+    additional_qty decimal(18,5) NOT NULL
+);
 
-IF EXISTS (SELECT 1 FROM @Materials m
-    WHERE NOT EXISTS (SELECT 1 FROM dbo.c_yeucaumuavt_cdh r
-                      WHERE r.c_yeucaumuavt_id = @RequestId AND r.md_sanpham_id=m.md_sanpham_id
-                        AND r.sapxep IS NULL))
-   THROW 51012, 'At least one of six editable draft request lines is absent', 1;
+INSERT INTO @RootMaterials (md_sanpham_id,material_code,md_donvitinhsanpham_id,unit_qty,additional_qty)
+SELECT bv.md_sanpham_id,sp.ma_sanpham,bv.md_donvitinhsanpham_id,
+       CAST(bv.soluong AS decimal(18,5)),
+       CAST(bv.soluong * @Qty AS decimal(18,5))
+FROM dbo.md_sanpham_bom_vattu bv
+JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=bv.md_sanpham_id
+WHERE bv.md_sanpham_bom_id=@RootBomId AND bv.sanphamId=@RootId
+  AND bv.soluong>0 AND sp.vattu=1 AND ISNULL(sp.ban_thanhpham,0)=0;
+
+IF (SELECT COUNT(*) FROM @RootMaterials)<>18
+    THROW 51024, 'Expected exactly 18 direct finished-product materials', 1;
+
+DECLARE @TotalMaterialDelta table (
+    md_sanpham_id varchar(32) NOT NULL PRIMARY KEY,
+    material_code nvarchar(80) NOT NULL,
+    md_donvitinhsanpham_id varchar(32),
+    additional_qty decimal(18,5) NOT NULL
+);
+
+-- Roll up materials that may occur in both the raw BOM and the finished-product BOM.
+INSERT INTO @TotalMaterialDelta
+    (md_sanpham_id,material_code,md_donvitinhsanpham_id,additional_qty)
+SELECT x.md_sanpham_id,MAX(x.material_code),MAX(x.md_donvitinhsanpham_id),
+       SUM(x.additional_qty)
+FROM (
+    SELECT md_sanpham_id,material_code,md_donvitinhsanpham_id,additional_qty FROM @Materials
+    UNION ALL
+    SELECT md_sanpham_id,material_code,md_donvitinhsanpham_id,additional_qty FROM @RootMaterials
+) x
+GROUP BY x.md_sanpham_id;
+
+-- Refuse ambiguous existing rows or request items already handed off for procurement.
+IF EXISTS (
+    SELECT 1 FROM dbo.c_nhucauvattu_ycmvt n
+    JOIN @TotalMaterialDelta m ON m.md_sanpham_id=n.md_sanpham_id
+    WHERE n.c_nhucauvattu_id=@NeedId
+    GROUP BY n.md_sanpham_id HAVING COUNT_BIG(*)>1
+) THROW 51011, 'Duplicated demand lines for the impacted materials', 1;
+
+IF EXISTS (
+    SELECT 1 FROM dbo.c_yeucaumuavt_cdh r
+    JOIN @TotalMaterialDelta m ON m.md_sanpham_id=r.md_sanpham_id
+    WHERE r.c_yeucaumuavt_id=@RequestId
+    GROUP BY r.md_sanpham_id HAVING COUNT_BIG(*)>1
+) THROW 51012, 'Duplicated draft request lines for the impacted materials', 1;
+
+IF EXISTS (
+    SELECT 1 FROM dbo.c_yeucaumuavt_cdh r
+    JOIN @TotalMaterialDelta m ON m.md_sanpham_id=r.md_sanpham_id
+    WHERE r.c_yeucaumuavt_id=@RequestId AND r.sapxep IS NOT NULL
+) THROW 51013, 'Some affected purchase-request lines have already been processed', 1;
 
 IF (SELECT COUNT_BIG(*) FROM dbo.c_nhucauvattu_ycmvt n
-    JOIN @Materials m ON m.md_sanpham_id=n.md_sanpham_id
-    WHERE n.c_nhucauvattu_id=@NeedId) <> 6
-   THROW 51013, 'Demand contains duplicate rows for raw materials', 1;
+    JOIN @TotalMaterialDelta m ON m.md_sanpham_id=n.md_sanpham_id
+    WHERE n.c_nhucauvattu_id=@NeedId)<>17
+    THROW 51014, 'Expected 17 pre-existing material demands (six raw and eleven direct)', 1;
 
 IF (SELECT COUNT_BIG(*) FROM dbo.c_yeucaumuavt_cdh r
-    JOIN @Materials m ON m.md_sanpham_id=r.md_sanpham_id
-    WHERE r.c_yeucaumuavt_id=@RequestId AND r.sapxep IS NULL) <> 6
-   THROW 51014, 'Draft request has duplicate raw-material lines', 1;
+    JOIN @TotalMaterialDelta m ON m.md_sanpham_id=r.md_sanpham_id
+    WHERE r.c_yeucaumuavt_id=@RequestId AND r.sapxep IS NULL)<>17
+    THROW 51025, 'Expected 17 pre-existing draft request lines', 1;
+
+IF (SELECT COUNT_BIG(*) FROM @TotalMaterialDelta)<>24
+    THROW 51026, 'Expected exactly 24 distinct material deltas', 1;
 
 IF EXISTS (SELECT 1 FROM dbo.md_lenhsanxuat_tosx_cdh
     WHERE md_lenhsanxuat_id=@LSXId AND md_sanpham_id=@RootId
@@ -143,15 +213,17 @@ SELECT @PO AS source_order, @LSXNo AS source_lsx,
        @RequestNo AS existing_draft_request, DB_NAME() AS database_checked,
        CONVERT(nvarchar(128),@@SERVERNAME) AS server_checked;
 
-SELECT m.material_code,m.unit_qty,m.additional_qty,
+SELECT m.material_code,m.additional_qty,
        n.soluong AS demand_before,
-       CAST(n.soluong + m.additional_qty AS decimal(18,5)) AS demand_after,
+       CAST(ISNULL(n.soluong,0)+m.additional_qty AS decimal(18,5)) AS demand_after,
        r.soluong_yeucau AS request_before,
-       CAST(ROUND(n.soluong + m.additional_qty,2) AS decimal(18,2)) AS request_after
-FROM @Materials m
-JOIN dbo.c_nhucauvattu_ycmvt n ON n.md_sanpham_id=m.md_sanpham_id
+       CAST(ROUND(ISNULL(n.soluong,0)+m.additional_qty,2) AS decimal(18,2)) AS request_after,
+       CASE WHEN n.c_nhucauvattu_ycmvt_id IS NULL THEN N'CREATE_NEED' ELSE N'UPDATE_NEED' END AS need_action,
+       CASE WHEN r.c_yeucaumuavt_cdh_id IS NULL THEN N'CREATE_REQUEST_LINE' ELSE N'UPDATE_REQUEST_LINE' END AS request_action
+FROM @TotalMaterialDelta m
+LEFT JOIN dbo.c_nhucauvattu_ycmvt n ON n.md_sanpham_id=m.md_sanpham_id
     AND n.c_nhucauvattu_id=@NeedId
-JOIN dbo.c_yeucaumuavt_cdh r ON r.md_sanpham_id=m.md_sanpham_id
+LEFT JOIN dbo.c_yeucaumuavt_cdh r ON r.md_sanpham_id=m.md_sanpham_id
     AND r.c_yeucaumuavt_id=@RequestId AND r.sapxep IS NULL
 ORDER BY m.material_code;
 
@@ -192,6 +264,11 @@ BEGIN TRY
       AND NULLIF(LTRIM(RTRIM(c.md_doitackinhdoanh_id)),N'') IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM dbo.md_doitackinhdoanh d
                       WHERE d.md_doitackinhdoanh_id=c.md_doitackinhdoanh_id);
+
+    UPDATE li SET md_sanpham_bom_id=@RootBomId
+    FROM dbo.c_dongdsdh li
+    WHERE li.c_danhsachdathang_id=@OrderId AND li.md_sanpham_id=@RootId
+      AND NULLIF(LTRIM(RTRIM(li.md_sanpham_bom_id)),N'') IS NULL;
 
     UPDATE c SET md_sanpham_bom_id=@RootBomId
     FROM dbo.c_kehoachdathang_dhcpx_cdh c
@@ -245,23 +322,84 @@ BEGIN TRY
     FROM @Materials m;
     IF @@ROWCOUNT<>6 THROW 51020, 'Expected six inserted ToSX backup material rows', 1;
 
-    -- Only update an existing DRAFT material demand/request, not procurement plans or orders.
-    UPDATE n
-    SET soluong=CAST(n.soluong+m.additional_qty AS decimal(18,5)),ngaycapnhat=GETDATE()
-    FROM dbo.c_nhucauvattu_ycmvt n
-    JOIN @Materials m ON m.md_sanpham_id=n.md_sanpham_id
-    WHERE n.c_nhucauvattu_id=@NeedId;
-    IF @@ROWCOUNT<>6 THROW 51021, 'Expected six updated raw material demand rows', 1;
+    -- Add the 18 direct VT of the finished product to its own ToSX group.
+    INSERT INTO dbo.md_lenhsanxuat_tosx_vattu (
+       md_lenhsanxuat_tosx_vattu_id,md_lenhsanxuat_id,md_lenhsanxuat_tosx_id,
+       md_sanpham_id,md_donvitinhsanpham_id,sp1,sp2,sp3,
+       vattu,laVT,bantp,sl_hanngach,sl_giamhanngach,soluong,hoatdong,ngaytao,ngaycapnhat
+    )
+    SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),@LSXId,@RootGroupId,
+           m.md_sanpham_id,m.md_donvitinhsanpham_id,@RootCode,@RootCode,@RootCode,
+           1,1,0,0,0,m.additional_qty,1,GETDATE(),GETDATE()
+    FROM @RootMaterials m;
+    IF @@ROWCOUNT<>18 THROW 51027, 'Expected 18 direct ToSX material rows', 1;
 
-    -- Set from the unrounded demand, NOT from the rounded old request number.
+    INSERT INTO dbo.md_lenhsanxuat_tosx_vattuBackup (
+       md_lenhsanxuat_tosx_vattuBackup_id,md_lenhsanxuat_id,md_lenhsanxuat_tosx_id,
+       md_donvitinhsanpham_id,vt,sp1,sp2,sp3,soluong,hoatdong,ngaytao,ngaycapnhat
+    )
+    SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),@LSXId,@RootGroupId,
+           m.md_donvitinhsanpham_id,m.md_sanpham_id,@RootCode,@RootCode,@RootCode,
+           m.unit_qty,1,GETDATE(),GETDATE()
+    FROM @RootMaterials m;
+    IF @@ROWCOUNT<>18 THROW 51028, 'Expected 18 direct ToSX backup material rows', 1;
+
+    -- Add all 24 material deltas to existing demand and create exactly seven new demands.
+    UPDATE n
+    SET soluong=CAST(ISNULL(n.soluong,0)+m.additional_qty AS decimal(18,5)),ngaycapnhat=GETDATE()
+    FROM dbo.c_nhucauvattu_ycmvt n
+    JOIN @TotalMaterialDelta m ON m.md_sanpham_id=n.md_sanpham_id
+    WHERE n.c_nhucauvattu_id=@NeedId;
+    IF @@ROWCOUNT<>17 THROW 51021, 'Expected 17 existing demand lines to be updated', 1;
+
+    INSERT INTO dbo.c_nhucauvattu_ycmvt (
+       c_nhucauvattu_ycmvt_id,c_nhucauvattu_id,md_sanpham_id,
+       md_donvitinhsanpham_id,soluong,hoatdong,ngaytao,ngaycapnhat,
+       nguoitao,vaitrotao,bophantao,value_nguoitao,value_vaitrotao,value_bophantao
+    )
+    SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),@NeedId,m.md_sanpham_id,
+           m.md_donvitinhsanpham_id,m.additional_qty,1,GETDATE(),GETDATE(),
+           source.nguoitao,source.vaitrotao,source.bophantao,
+           source.value_nguoitao,source.value_vaitrotao,source.value_bophantao
+    FROM @TotalMaterialDelta m
+    CROSS JOIN (SELECT TOP(1) nguoitao,vaitrotao,bophantao,
+                       value_nguoitao,value_vaitrotao,value_bophantao
+                FROM dbo.c_nhucauvattu_ycmvt WHERE c_nhucauvattu_id=@NeedId
+                ORDER BY c_nhucauvattu_ycmvt_id) AS source
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.c_nhucauvattu_ycmvt n
+                      WHERE n.c_nhucauvattu_id=@NeedId AND n.md_sanpham_id=m.md_sanpham_id);
+    IF @@ROWCOUNT<>7 THROW 51029, 'Expected seven new material demand lines', 1;
+
+    -- Use precise demand for already-existing request lines (do NOT add to rounded old values).
     UPDATE r
     SET soluong_yeucau=CAST(ROUND(n.soluong,2) AS decimal(18,2)),ngaycapnhat=GETDATE()
     FROM dbo.c_yeucaumuavt_cdh r
-    JOIN @Materials m ON m.md_sanpham_id=r.md_sanpham_id
+    JOIN @TotalMaterialDelta m ON m.md_sanpham_id=r.md_sanpham_id
     JOIN dbo.c_nhucauvattu_ycmvt n
          ON n.c_nhucauvattu_id=@NeedId AND n.md_sanpham_id=r.md_sanpham_id
     WHERE r.c_yeucaumuavt_id=@RequestId AND r.sapxep IS NULL;
-    IF @@ROWCOUNT<>6 THROW 51022, 'Expected six updated draft purchase-request lines', 1;
+    IF @@ROWCOUNT<>17 THROW 51022, 'Expected 17 draft request lines to be updated', 1;
+
+    INSERT INTO dbo.c_yeucaumuavt_cdh (
+       c_yeucaumuavt_cdh_id,c_yeucaumuavt_id,md_sanpham_id,
+       md_donvitinhsanpham_id,soluong_yeucau,hoatdong,ngaytao,ngaycapnhat,
+       nguoitao,vaitrotao,bophantao,value_nguoitao,value_vaitrotao,value_bophantao
+    )
+    SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),@RequestId,m.md_sanpham_id,
+           m.md_donvitinhsanpham_id,CAST(ROUND(n.soluong,2) AS decimal(18,2)),
+           1,GETDATE(),GETDATE(),
+           source.nguoitao,source.vaitrotao,source.bophantao,
+           source.value_nguoitao,source.value_vaitrotao,source.value_bophantao
+    FROM @TotalMaterialDelta m
+    JOIN dbo.c_nhucauvattu_ycmvt n
+       ON n.c_nhucauvattu_id=@NeedId AND n.md_sanpham_id=m.md_sanpham_id
+    CROSS JOIN (SELECT TOP(1) nguoitao,vaitrotao,bophantao,
+                       value_nguoitao,value_vaitrotao,value_bophantao
+                FROM dbo.c_yeucaumuavt_cdh WHERE c_yeucaumuavt_id=@RequestId
+                ORDER BY c_yeucaumuavt_cdh_id) AS source
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.c_yeucaumuavt_cdh r
+          WHERE r.c_yeucaumuavt_id=@RequestId AND r.md_sanpham_id=m.md_sanpham_id);
+    IF @@ROWCOUNT<>7 THROW 51030, 'Expected seven newly added draft request lines', 1;
 
     COMMIT TRANSACTION;
     PRINT 'TEST REPAIR APPLIED. Validate on the TEST UI and compare with the draft clone.';
