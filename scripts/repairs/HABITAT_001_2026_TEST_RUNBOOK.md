@@ -104,6 +104,19 @@ Kiểm tra DB: tổ `148ccf5ec6ad426497b1285c9ef0f1f7` (STT 9999) có **18** v�
 
 **Hạn chế:** Chưa có kiểm thử trực tiếp trình duyệt/log yêu cầu HTTP của ảnh chụp. Lỗi `notData(404)` có thể đến từ nhánh `oper_action=noSel` trong handler, nhưng không được kết luận đó chính là nguyên nhân ảnh chụp nếu thiếu request thực tế. Xóa bộ lọc **Mã Vật Tư** và chọn lại tổ để kiểm tra 18 dòng trên UI.
 
+## Hoàn thiện BTP cấp trực tiếp của thành phẩm — TEST 01/12/2026
+
+Từ ảnh BOM do người dùng cung cấp, thành phẩm `42-04600-CW-16_Ver2.0` có **18 vật tư thông thường và 1 bán thành phẩm `42-04600-CW`**, định mức `1 Cái` cho mỗi thành phẩm. Đơn cần 20 thành phẩm, tương ứng 20 BTP. Script bù ban đầu chỉ thêm 18 vật tư trực tiếp và 6 vật tư cấp BTP, **chưa thêm BTP như một dòng của thành phẩm trong `md_lenhsanxuat_tosx_vattu` và `md_lenhsanxuat_tosx_vattuBackup`**.
+
+Đối chiếu các LSX hiện hữu xác nhận BTP thực là `md_sanpham.ban_thanhpham=1, vattu=0`, trong bảng VT tương ứng `bantp=1, vattu=0`. Khóa nhánh của dòng mới `sp1=sp2=sp3='42-04600-CW-16'` tại tổ thành phẩm `stt=9999` (khác với sáu VT cấp dưới tại tổ BTP `stt=9998`). Không chèn thêm dòng `md_lenhsanxuat_tosx_cdh` vì dòng BTP sản xuất 20 cái đã tồn tại.
+
+- [Run thêm BTP 46591992370](https://github.com/ngocnhanvo/anco1/actions/runs/46591992370): **SUCCESS**; PREVIEW PASS, đã COMMIT có transaction một dòng VT `42-04600-CW` số lượng **20**, `bantp=1, vattu=0, laVT=0`; và một dòng backup với số lượng định mức **1**.
+- [Run kiểm chứng độc lập 46592162431](https://github.com/ngocnhanvo/anco1/actions/runs/46592162431): **PASS**, tổ thành phẩm **19 VT + 19 backup**, tổ BTP **6 VT + 6 backup**, toàn LSX **390 VT + 390 backup**. Phiếu YCM giữ nguyên **142 dòng**; không đưa BTP sản xuất nội bộ vào nhu cầu mua.
+- Truy vấn đọc dữ liệu mô phỏng bộ lọc `Mã Vật Tư` của module `MD_02_VatTuTrongToSXKeHoach2`: lọc `42-04600-CW` ở tổ thành phẩm trả **đúng 1 dòng**, số lượng **20**, backup `1`.
+- Đã cập nhật cả script phục hồi tổng thể `HABITAT_001_2026_recover_missing_raw_TEST.sql` để lần sau tạo đủ 19 dòng cấp cha, và `HABITAT_001_2026_TEST_VERIFY.sql` để kiểm tra 19 dòng cùng phân loại BTP. Script `HABITAT_001_2026_add_missing_BTP_TEST.sql` là bản sửa bù dùng một lần trên TEST, chặn chèn trùng.
+- **Chưa có nghiệm thu trình duyệt thực tế** sau khi sửa. Người dùng chọn xưởng đúng `STT 9999`, tab Vật tư hoặc Tổng vật tư rồi lọc `42-04600-CW` để xác nhận trên UI.
+- Các chứng từ PVC, PNKNB và giao dịch kho không được sửa trong lệnh bù này; chưa merge PR vào master/production.
+
 ## Phạm vi và hạn chế
 
 - SQL **đã thực thi thành công trên DB được chủ dự án xác nhận là TEST** (run 46586117136), **chưa phát hành lên production**.
