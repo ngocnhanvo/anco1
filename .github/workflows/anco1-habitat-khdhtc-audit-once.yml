@@ -1,0 +1,103 @@
+name: Anco1 HABITAT MD_01_LenhSanXuatKHDHTC SQL audit
+on:
+  push:
+    branches: [fix/habitat-001-2026-bom-recovery-test]
+    paths: ['.github/workflows/anco1-habitat-khdhtc-audit-once.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - name: Read ad_module SQL and LSX2 to CDH reference (SELECT ONLY)
+        shell: pwsh
+        env:
+          ANCO1_SQL_SERVER: ${{ secrets.ANCO1_SQL_SERVER }}
+          ANCO1_SQL_DATABASE: ${{ secrets.ANCO1_SQL_DATABASE }}
+          ANCO1_SQL_USER: ${{ secrets.ANCO1_SQL_USER }}
+          ANCO1_SQL_PASSWORD: ${{ secrets.ANCO1_SQL_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Data
+          $b = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
+          $b['Data Source'] = $env:ANCO1_SQL_SERVER
+          $b['Initial Catalog'] = $env:ANCO1_SQL_DATABASE
+          $b['User ID'] = $env:ANCO1_SQL_USER
+          $b['Password'] = $env:ANCO1_SQL_PASSWORD
+          $b['Encrypt'] = $true
+          $b['TrustServerCertificate'] = $true
+          $b['Connect Timeout'] = 15
+          $b['Application Name'] = 'HABITAT KHDHTC read-only audit'
+          $queries = @(
+          @'
+          SELECT m.ma_module,m.ten_module,pm.ma_module AS parent_module,m.ma_menu,
+                 m.select_sql,m.from_sql,m.where_sql,m.groupby_sql,m.orderby_sql,m.procedure_sql
+          FROM dbo.ad_module m
+          LEFT JOIN dbo.ad_module pm ON pm.ad_module_id=m.ma_modulecha
+          WHERE m.ma_module IN (N'MD_01_LenhSanXuatKHDHTC',N'MD_01_LenhSanXuatKHDH1',N'MD_01_LenhSanXuatKHDH',N'MD_00_LenhSanXuatKH',N'MD_01_LenhSanXuatKHVT')
+          ORDER BY m.ma_module
+          '@,
+          @'
+          SELECT h.sochungtu,h.md_lenhsanxuat2_id,h.trangthai,h.donhang,h.c_danhsachdathang_id,h.c_kehoachdathang_id,h.xuongChinh,h.xuongPhu,
+                (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_cdh c WHERE c.lsxCT=h.sochungtu) AS cdh_rows_by_lsxct,
+                (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_cdh c
+                  JOIN dbo.md_sanpham p ON p.md_sanpham_id=c.md_sanpham_id
+                  WHERE c.lsxCT=h.sochungtu AND p.ma_sanpham=N'42-04600-CW-16') AS target_cdh_by_lsxct
+          FROM dbo.md_lenhsanxuat2 h
+          WHERE h.sochungtu LIKE N'LSX/0083[5-9]/26' OR h.donhang LIKE N'%HABITAT HOME DECOR%'
+          ORDER BY h.sochungtu
+          '@,
+          @'
+          SELECT c.md_lenhsanxuat_tosx_cdh_id,c.md_lenhsanxuat_id,c.md_lenhsanxuat_tosx_id,c.md_sanpham_id,p.ma_sanpham,
+                  c.lsxCT,c.lsxTen,c.sp1,c.macuoi,c.mathaydoi,c.sl_dat,c.sl_chiato,
+                  c.sl_tinhvattu,c.sl_dagiao,c.sl_nhapkho,c.sl_danhapkho,c.md_trangthai_id,
+                  g.stt AS group_stt,g.xuongChinh AS group_main,g.xuongPhu AS group_secondary
+          FROM dbo.md_lenhsanxuat_tosx_cdh c
+          JOIN dbo.md_sanpham p ON p.md_sanpham_id=c.md_sanpham_id
+          LEFT JOIN dbo.md_lenhsanxuat_tosx g ON g.md_lenhsanxuat_tosx_id=c.md_lenhsanxuat_tosx_id
+          WHERE p.ma_sanpham IN(N'42-04600-CW-16',N'42-04600-CW')
+            AND c.md_lenhsanxuat_id IN (
+              SELECT md_lenhsanxuat_id FROM dbo.md_lenhsanxuat
+              WHERE sochungtu=N'LSX/00385/26' AND donhang_thamchieu=N'001/HABITAT HOME DECOR-26'
+            )
+          ORDER BY p.ma_sanpham
+          '@,
+          @'
+          SELECT lsx2.sochungtu,sp.ma_sanpham AS product_code,COUNT_BIG(*) AS lines,
+                 SUM(CAST(ISNULL(c.sl_dat,0) AS decimal(20,5))) AS total_qty
+          FROM dbo.md_lenhsanxuat_tosx_cdh c
+          JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=c.md_sanpham_id
+          JOIN dbo.md_lenhsanxuat2 lsx2 ON lsx2.sochungtu=c.lsxCT
+          WHERE lsx2.sochungtu IN (N'LSX/00838/26',N'LSX/00839/26')
+          GROUP BY lsx2.sochungtu,sp.ma_sanpham
+          ORDER BY lsx2.sochungtu,sp.ma_sanpham
+          '@
+          )
+          $names = @('MODULE_SQL','LSX2_LIST','TARGET_CDH','LSX2_PRODUCTS')
+          $conn = New-Object System.Data.SqlClient.SqlConnection($b.ConnectionString)
+          try {
+            $conn.Open()
+            for($j=0;$j -lt $queries.Count;$j++) {
+              $cmd=$conn.CreateCommand()
+              $cmd.CommandText=$queries[$j]
+              $cmd.CommandTimeout=90
+              $r=$cmd.ExecuteReader()
+              $count=0
+              Write-Host "#BEGIN $($names[$j])"
+              try {
+                while($r.Read()) {
+                  $count++
+                  $o=[ordered]@{}
+                  for($k=0;$k -lt $r.FieldCount;$k++) {
+                    $v=$r.GetValue($k)
+                    if ($v -is [DBNull]) { $v=$null }
+                    $o[$r.GetName($k)]=$v
+                  }
+                  Write-Host "AUDIT_JSON $(ConvertTo-Json -InputObject $o -Compress -Depth 3)"
+                  if($count -ge 200) { throw 'More rows than expected for audit' }
+                }
+              } finally { $r.Close() }
+              Write-Host "#END $($names[$j]) COUNT=$count"
+            }
+          } finally { $conn.Dispose() }
