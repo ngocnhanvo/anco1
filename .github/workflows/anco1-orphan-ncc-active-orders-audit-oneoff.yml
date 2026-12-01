@@ -30,9 +30,10 @@ jobs:
            SUM(CASE WHEN sp.nhacungung = N'86b2d69d3fa3b377c8205443481b4931' THEN 1 ELSE 0 END) AS ncc_group_6409_current,
            SUM(CASE WHEN sp.nhacungung = N'a37112f5a82643e08a22545ae0446f5b' THEN 1 ELSE 0 END) AS ncc_group_4566_current,
            SUM(CASE WHEN NULLIF(LTRIM(RTRIM(sp.nhacungung)),N'') IS NOT NULL
-           AND NOT EXISTS (SELECT 1 FROM dbo.md_doitackinhdoanh d WHERE d.md_doitackinhdoanh_id = sp.nhacungung)
+           AND dv.md_doitackinhdoanh_id IS NULL
            THEN 1 ELSE 0 END) AS current_orphan_products
           FROM dbo.md_sanpham sp
+          LEFT JOIN dbo.md_doitackinhdoanh dv ON dv.md_doitackinhdoanh_id=sp.nhacungung
           '@ | Set-Content -Encoding UTF8 "audit/products.sql"
           ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/products.sql" -OutputDirectory "audit/products"
           Write-Host "=== PRODUCTS ==="
@@ -44,14 +45,16 @@ jobs:
                   CASE WHEN sp.nhacungung IN (N'86b2d69d3fa3b377c8205443481b4931',N'a37112f5a82643e08a22545ae0446f5b') THEN 1 ELSE 0 END AS known_bad_product,
                   CASE WHEN l.md_doitackinhdoanh_id IN (N'86b2d69d3fa3b377c8205443481b4931',N'a37112f5a82643e08a22545ae0446f5b') THEN 1 ELSE 0 END AS known_bad_line,
                   CASE WHEN NULLIF(LTRIM(RTRIM(sp.nhacungung)),N'') IS NOT NULL
-                      AND NOT EXISTS (SELECT 1 FROM dbo.md_doitackinhdoanh v WHERE v.md_doitackinhdoanh_id=sp.nhacungung)
+                      AND vp.md_doitackinhdoanh_id IS NULL
                       THEN 1 ELSE 0 END AS any_bad_product,
                   CASE WHEN NULLIF(LTRIM(RTRIM(l.md_doitackinhdoanh_id)),N'') IS NOT NULL
-                      AND NOT EXISTS (SELECT 1 FROM dbo.md_doitackinhdoanh v WHERE v.md_doitackinhdoanh_id=l.md_doitackinhdoanh_id)
+                      AND vl.md_doitackinhdoanh_id IS NULL
                       THEN 1 ELSE 0 END AS any_bad_line
            FROM dbo.c_danhsachdathang dh
            INNER JOIN dbo.c_dongdsdh l ON l.c_danhsachdathang_id=dh.c_danhsachdathang_id
            LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=l.md_sanpham_id
+           LEFT JOIN dbo.md_doitackinhdoanh vp ON vp.md_doitackinhdoanh_id=sp.nhacungung
+           LEFT JOIN dbo.md_doitackinhdoanh vl ON vl.md_doitackinhdoanh_id=l.md_doitackinhdoanh_id
            WHERE dh.trangthai=N'HIEULUC'
           )
           SELECT
@@ -80,14 +83,16 @@ jobs:
                   CASE WHEN sp.nhacungung IN (N'86b2d69d3fa3b377c8205443481b4931',N'a37112f5a82643e08a22545ae0446f5b') THEN 1 ELSE 0 END AS known_bad_product,
                   CASE WHEN l.md_doitackinhdoanh_id IN (N'86b2d69d3fa3b377c8205443481b4931',N'a37112f5a82643e08a22545ae0446f5b') THEN 1 ELSE 0 END AS known_bad_line,
                   CASE WHEN NULLIF(LTRIM(RTRIM(sp.nhacungung)),N'') IS NOT NULL
-                      AND NOT EXISTS (SELECT 1 FROM dbo.md_doitackinhdoanh v WHERE v.md_doitackinhdoanh_id=sp.nhacungung)
+                      AND vp.md_doitackinhdoanh_id IS NULL
                       THEN 1 ELSE 0 END AS any_bad_product,
                   CASE WHEN NULLIF(LTRIM(RTRIM(l.md_doitackinhdoanh_id)),N'') IS NOT NULL
-                      AND NOT EXISTS (SELECT 1 FROM dbo.md_doitackinhdoanh v WHERE v.md_doitackinhdoanh_id=l.md_doitackinhdoanh_id)
+                      AND vl.md_doitackinhdoanh_id IS NULL
                       THEN 1 ELSE 0 END AS any_bad_line
            FROM dbo.c_danhsachdathang dh
            INNER JOIN dbo.c_dongdsdh l ON l.c_danhsachdathang_id=dh.c_danhsachdathang_id
            LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=l.md_sanpham_id
+           LEFT JOIN dbo.md_doitackinhdoanh vp ON vp.md_doitackinhdoanh_id=sp.nhacungung
+           LEFT JOIN dbo.md_doitackinhdoanh vl ON vl.md_doitackinhdoanh_id=l.md_doitackinhdoanh_id
            WHERE dh.trangthai=N'HIEULUC'
           )
           SELECT TOP(120) so_po, sochungtu,
