@@ -74,6 +74,22 @@ Ngày đối chiếu SQL chỉ đọc: **01/12/2026**. Không sửa dữ liệu 
 - Đây là kết quả **SQL/test data**; chưa phải nghiệm thu các biểu mẫu thực tế trên web; chưa triển khai sửa bù production và không tự sync Azure DevOps.
 - Script sửa bù có kiểm tra chạy lặp nên **không chạy lại trên cùng DB đã phục hồi**.
 
+## Kiểm tra quan hệ LSX / ToSX / vật tư / backup (01/12/2026)
+
+Đã chạy 4 lượt SQL chỉ đọc: [run 46588911205](https://github.com/ngocnhanvo/anco1/actions/runs/46588911205), [run 46589140412](https://github.com/ngocnhanvo/anco1/actions/runs/46589140412), [run 46589326702](https://github.com/ngocnhanvo/anco1/actions/runs/46589326702), [run 46589471495](https://github.com/ngocnhanvo/anco1/actions/runs/46589471495). Workflow dùng một lần đã xóa, giữ lại `HABITAT_001_2026_RELATIONS_AUDIT.sql` và runner đọc dữ liệu.
+
+- `LSX/00385/26` trạng thái `CHUAHOANTHANH`: **8** nhóm `md_lenhsanxuat_tosx`, **156** dòng `md_lenhsanxuat_tosx_cdh`, **389** vật tư và **389** backup.
+- Tất cả 389 dòng vật tư có backup tương ứng khi so tổ, sản phẩm, đơn vị tính và nhánh BOM `sp1/sp2/sp3`; **0** lệch/mồ côi. **0** vật tư không liên kết được về dòng `tosx_cdh` cùng nhóm. 24 định mức bù cho `42-04600-CW-16` và BTP `42-04600-CW` khớp số lượng BOM và backup đơn vị; 0 dòng trùng mới.
+- 43 dòng hàng của PO: **39** có dòng sản phẩm trực tiếp trong LSX với số lượng khớp đơn; **4** chưa có dòng trực tiếp, dù đều có kế hoạch xưởng và chưa tạo kế hoạch mua. Không có LSX thứ hai cùng PO/kế hoạch:
+  | Mã SP | SL đặt | Kế hoạch xưởng | LSX trực tiếp | BOM hiệu lực |
+  | --- | ---: | ---: | ---: | --- |
+  | `80-03900-S2-08` | 12 | 12 | 0 | Có 1 |
+  | `80-06809-S2-15` | 12 | 12 | 0 | Không |
+  | `80-11909-S2-15` | 12 | 12 | 0 | Không |
+  | `87-08600-L2-01` | 6 | 6 | 0 | Có 1 |
+- Cả bốn đều có `md_sanpham.nhacungung` và `c_dongdsdh.md_doitackinhdoanh_id` tham chiếu **NCC không tồn tại**, BOM trên dòng PO đang rỗng. **Không thể suy ra NCC là nguyên nhân duy nhất**: trong 39 dòng **đã** có LSX, có **24** dòng NCC master+PO đều mồ côi và **14** dòng PO NCC mồ côi nhưng master không gán NCC.
+- **Kết luận:** các liên kết vật tư/backup hiện có là nhất quán về khóa và 24 số lượng sửa bù, nhưng **đơn HABITAT chưa hoàn chỉnh về mặt nghiệp vụ** do bốn mã chưa có LSX trực tiếp. Không tự chèn bốn mã này hoặc chế BOM cho hai mã thiếu; cần làm rõ luồng tạo LSX và nguồn BOM rồi mới quyết định phục hồi. Chỉ audit, không đổi dữ liệu trong các lượt này.
+
 ## Phạm vi và hạn chế
 
 - SQL **đã thực thi thành công trên DB được chủ dự án xác nhận là TEST** (run 46586117136), **chưa phát hành lên production**.
