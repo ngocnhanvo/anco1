@@ -178,7 +178,70 @@ FROM (
 ) x
 GROUP BY x.md_sanpham_id;
 
+-- Prevent a same-size but changed BOM from silently altering the repair amount.
+-- All 24 codes and quantities are frozen to the verified 2026-12-01 snapshot.
+DECLARE @ExpectedMaterialDeltas table (
+    material_code nvarchar(80) NOT NULL PRIMARY KEY,
+    additional_qty decimal(18,5) NOT NULL
+);
+INSERT INTO @ExpectedMaterialDeltas (material_code,additional_qty)
+VALUES
+    (N'001-022',16.36800),
+    (N'001-103',297.92400),
+    (N'003-002',546.48000),
+    (N'003-003',1639.44000),
+    (N'003-006',2176.24000),
+    (N'003-015',49.65840),
+    (N'003-016',56.43440),
+    (N'003-017',7.35680),
+    (N'003-018',12.87440),
+    (N'003-043',1973.70800),
+    (N'011-089',120.00000),
+    (N'011-092',120.00000),
+    (N'011-259',200.00000),
+    (N'011-279',80.00000),
+    (N'011-326',80.00000),
+    (N'011-427',80.00000),
+    (N'011-446',80.00000),
+    (N'013-112',20.00000),
+    (N'001-116',0.54720),
+    (N'001-153',1.66000),
+    (N'001-157',1.34500),
+    (N'001-178',1.66000),
+    (N'003-048',2.19300),
+    (N'003-365',2.19300);
+
+IF EXISTS (
+    SELECT 1 FROM @ExpectedMaterialDeltas e
+    FULL OUTER JOIN @TotalMaterialDelta a ON a.material_code=e.material_code
+    WHERE e.material_code IS NULL OR a.material_code IS NULL
+       OR e.additional_qty<>a.additional_qty
+) OR EXISTS (
+    SELECT 1 FROM @TotalMaterialDelta GROUP BY material_code HAVING COUNT_BIG(*)>1
+) THROW 51036, 'BOM items or amounts differ from verified snapshot; recalculate before applying', 1;
+
 -- Refuse ambiguous existing rows or request items already handed off for procurement.
+-- An existing material demand that was approved for purchase cannot be increased safely.
+IF EXISTS (
+    SELECT 1 FROM dbo.c_nhucauvattu_ycmvt n
+    JOIN @TotalMaterialDelta m ON m.md_sanpham_id=n.md_sanpham_id
+    WHERE n.c_nhucauvattu_id=@NeedId AND ISNULL(n.sl_duyetmua,0)<>0
+) THROW 51037, 'Some affected demand quantities were already approved for purchase', 1;
+
+-- Do not mix BOM units with existing demand or request-line units.
+IF EXISTS (
+    SELECT 1 FROM @TotalMaterialDelta m
+    LEFT JOIN dbo.c_nhucauvattu_ycmvt n
+      ON n.c_nhucauvattu_id=@NeedId AND n.md_sanpham_id=m.md_sanpham_id
+    LEFT JOIN dbo.c_yeucaumuavt_cdh r
+      ON r.c_yeucaumuavt_id=@RequestId AND r.md_sanpham_id=m.md_sanpham_id
+    WHERE m.md_donvitinhsanpham_id IS NULL
+       OR (n.c_nhucauvattu_ycmvt_id IS NOT NULL AND
+            (n.md_donvitinhsanpham_id IS NULL OR n.md_donvitinhsanpham_id<>m.md_donvitinhsanpham_id))
+       OR (r.c_yeucaumuavt_cdh_id IS NOT NULL AND
+            (r.md_donvitinhsanpham_id IS NULL OR r.md_donvitinhsanpham_id<>m.md_donvitinhsanpham_id))
+) THROW 51038, 'Material unit differs between BOM, demand, and purchase request', 1;
+
 IF EXISTS (
     SELECT 1 FROM dbo.c_nhucauvattu_ycmvt n
     JOIN @TotalMaterialDelta m ON m.md_sanpham_id=n.md_sanpham_id
@@ -211,6 +274,21 @@ IF (SELECT COUNT_BIG(*) FROM dbo.c_yeucaumuavt_cdh r
 
 IF (SELECT COUNT_BIG(*) FROM @TotalMaterialDelta)<>24
     THROW 51026, 'Expected exactly 24 distinct material deltas', 1;
+
+-- Preserve manual request adjustments: only rebase to demand when the baseline matched.
+-- A mismatch requires explicit business review, not silent replacement of the request.
+IF EXISTS (
+    SELECT 1 FROM dbo.c_yeucaumuavt_cdh r
+    JOIN @TotalMaterialDelta m ON m.md_sanpham_id=r.md_sanpham_id
+    JOIN dbo.c_nhucauvattu_ycmvt n
+         ON n.c_nhucauvattu_id=@NeedId AND n.md_sanpham_id=r.md_sanpham_id
+    WHERE r.c_yeucaumuavt_id=@RequestId
+      AND (n.soluong IS NULL OR
+           r.soluong_yeucau<>CAST(ROUND(n.soluong,2) AS decimal(18,2)))
+) THROW 51039, 'Existing request quantities differ from demand: investigate before rebasing', 1;
+
+IF (SELECT COUNT_BIG(*) FROM dbo.c_yeucaumuavt_cdh WHERE c_yeucaumuavt_id=@RequestId)<>135
+    THROW 51040, 'Draft purchase request no longer has the expected 135 source rows', 1;
 
 IF EXISTS (SELECT 1 FROM dbo.md_lenhsanxuat_tosx_cdh
     WHERE md_lenhsanxuat_id=@LSXId AND md_sanpham_id=@RootId
@@ -433,6 +511,10 @@ BEGIN TRY
         WHERE n.c_nhucauvattu_ycmvt_id IS NULL OR r.c_yeucaumuavt_cdh_id IS NULL
            OR r.soluong_yeucau<>CAST(ROUND(n.soluong,2) AS decimal(18,2))
     ) THROW 51035, 'Postcondition: material needs and draft request are inconsistent', 1;
+
+    IF (SELECT COUNT_BIG(*) FROM dbo.c_yeucaumuavt_cdh
+        WHERE c_yeucaumuavt_id=@RequestId)<>142
+       THROW 51041, 'Postcondition: YCM is not exactly 142 rows', 1;
 
     COMMIT TRANSACTION;
     PRINT 'TEST REPAIR APPLIED. Validate on the TEST UI and compare with the draft clone.';
