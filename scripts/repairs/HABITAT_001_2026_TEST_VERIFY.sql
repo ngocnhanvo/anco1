@@ -95,6 +95,24 @@ BEGIN
     ) THROW 51103, 'Missing or mismatched material demand/request after TEST apply', 1;
 END;
 
+-- Check repaired raw BTP carries the same LSX2 reference as its finished parent.
+-- Without lsxCT the MD_01_LenhSanXuatKHVT grid silently loses its 6 raw material rows.
+IF @ExpectApplied=1
+BEGIN
+  DECLARE @RootLSXCT nvarchar(80) = (
+     SELECT TOP(1) c.lsxCT
+     FROM dbo.md_lenhsanxuat_tosx_cdh c
+     WHERE c.md_lenhsanxuat_id=@LSXId AND c.md_sanpham_id=@RootId
+  );
+  IF NULLIF(LTRIM(RTRIM(@RootLSXCT)),N'') IS NULL OR
+     (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat2 WHERE sochungtu=@RootLSXCT)<>1
+     THROW 51104, 'Postcondition: missing or invalid finished-product LSX2 link', 1;
+  IF (SELECT COUNT_BIG(*) FROM dbo.md_lenhsanxuat_tosx_cdh c
+      WHERE c.md_lenhsanxuat_id=@LSXId AND c.md_sanpham_id=@RawId
+        AND c.lsxCT=@RootLSXCT)<>1
+     THROW 51105, 'Postcondition: BTP LSX2 link not inherited from finished product', 1;
+END;
+
 -- Export ALL three result sets below BEFORE and AFTER.
 -- Their counts, identities, states and quantities must be compared externally.
 -- These are snapshots; do not infer unchanged warehouse data from row counts alone.
