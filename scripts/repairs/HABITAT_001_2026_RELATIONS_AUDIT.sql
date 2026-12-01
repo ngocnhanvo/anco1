@@ -212,23 +212,19 @@ WHERE h.donhang_thamchieu=@PO
 ORDER BY h.sochungtu;
 
 /* 12: Product classification and supplier validity in the PO, split by direct LSX presence. */
-SELECT CASE WHEN EXISTS(SELECT 1 FROM dbo.md_lenhsanxuat_tosx_cdh c
+;WITH Flags AS (
+ SELECT CASE WHEN EXISTS(SELECT 1 FROM dbo.md_lenhsanxuat_tosx_cdh c
                        WHERE c.md_lenhsanxuat_id=@LSXId AND c.md_sanpham_id=p.md_sanpham_id)
                  THEN 'IN_LSX' ELSE 'MISSING_DIRECT_LSX' END AS lsx_membership,
        CASE WHEN p.sanpham IS NULL THEN 'NULL' WHEN p.sanpham=1 THEN 'TRUE' ELSE 'FALSE' END AS is_product,
        CASE WHEN p.ban_thanhpham IS NULL THEN 'NULL' WHEN p.ban_thanhpham=1 THEN 'TRUE' ELSE 'FALSE' END AS is_semi,
        CASE WHEN p.vattu IS NULL THEN 'NULL' WHEN p.vattu=1 THEN 'TRUE' ELSE 'FALSE' END AS is_material,
-       CASE WHEN p.muangoai IS NULL THEN 'NULL' WHEN p.muangoai=1 THEN 'TRUE' ELSE 'FALSE' END AS is_external,
-       COUNT_BIG(*) AS line_count
-FROM dbo.c_dongdsdh d JOIN dbo.md_sanpham p ON p.md_sanpham_id=d.md_sanpham_id
-WHERE d.c_danhsachdathang_id=@OrderId
-GROUP BY CASE WHEN EXISTS(SELECT 1 FROM dbo.md_lenhsanxuat_tosx_cdh c
-                         WHERE c.md_lenhsanxuat_id=@LSXId AND c.md_sanpham_id=p.md_sanpham_id)
-                  THEN 'IN_LSX' ELSE 'MISSING_DIRECT_LSX' END,
-         CASE WHEN p.sanpham IS NULL THEN 'NULL' WHEN p.sanpham=1 THEN 'TRUE' ELSE 'FALSE' END,
-         CASE WHEN p.ban_thanhpham IS NULL THEN 'NULL' WHEN p.ban_thanhpham=1 THEN 'TRUE' ELSE 'FALSE' END,
-         CASE WHEN p.vattu IS NULL THEN 'NULL' WHEN p.vattu=1 THEN 'TRUE' ELSE 'FALSE' END,
-         CASE WHEN p.muangoai IS NULL THEN 'NULL' WHEN p.muangoai=1 THEN 'TRUE' ELSE 'FALSE' END
+       CASE WHEN p.muangoai IS NULL THEN 'NULL' WHEN p.muangoai=1 THEN 'TRUE' ELSE 'FALSE' END AS is_external
+ FROM dbo.c_dongdsdh d JOIN dbo.md_sanpham p ON p.md_sanpham_id=d.md_sanpham_id
+ WHERE d.c_danhsachdathang_id=@OrderId
+)
+SELECT lsx_membership,is_product,is_semi,is_material,is_external,COUNT_BIG(*) AS line_count
+FROM Flags GROUP BY lsx_membership,is_product,is_semi,is_material,is_external
 ORDER BY lsx_membership,line_count DESC;
 
 /* 13: Four missing rows have missing BOM/vendor vs whole plan and current supplier master. */
