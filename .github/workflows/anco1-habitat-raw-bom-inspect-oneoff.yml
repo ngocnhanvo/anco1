@@ -24,51 +24,30 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path audit | Out-Null
           @'
-          SELECT TOP(30) n.c_nhucauvattu_id,n.ten_nhucau,n.c_yeucaumuavt_id,n.datinh_nhucau,req.c_yeucaumuavt_id AS purchase_request_id,req.sochungtu AS purchase_request_no,req.md_trangthai_id AS purchase_request_state,req.c_kehoachmuavt_id AS purchase_plan_no
-          FROM dbo.c_nhucauvattu_dhpx nd
-          JOIN dbo.c_nhucauvattu n ON n.c_nhucauvattu_id=nd.c_nhucauvattu_id
-          LEFT JOIN dbo.c_yeucaumuavt req ON req.c_nhucauvattu_id=n.c_nhucauvattu_id
-          WHERE nd.c_kehoachdathang_id=N'bc3edf77e4e840cab3fb753f617fb117'
-          ORDER BY n.ngaytao
-          '@ | Set-Content -Encoding UTF8 "audit/ycm-status.sql"
-          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/ycm-status.sql" -OutputDirectory "audit/ycm-status"
-          Write-Host "=== RESULT-YCM-STATUS ==="
-          Get-Content "audit/ycm-status/result.csv" | Select-Object -First 110
+          SELECT sp.ma_sanpham,li.soluong_yeucau,li.sapxep,li.md_donvitinhsanpham_id,li.c_yeucaumuavt_cdh_id,li.ngaycapnhat
+           FROM dbo.c_yeucaumuavt req
+           JOIN dbo.c_yeucaumuavt_cdh li ON li.c_yeucaumuavt_id=req.c_yeucaumuavt_id
+           JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=li.md_sanpham_id
+           WHERE req.sochungtu=N'YCM/00110/26' AND sp.ma_sanpham IN (N'001-116',N'001-153',N'001-157',N'001-178',N'003-048',N'003-365')
+           ORDER BY sp.ma_sanpham
+          '@ | Set-Content -Encoding UTF8 "audit/request-material.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/request-material.sql" -OutputDirectory "audit/request-material"
+          Write-Host "=== RESULT-REQUEST-MATERIAL ==="
+          Get-Content "audit/request-material/result.csv" | Select-Object -First 110
           @'
-          SELECT sp.ma_sanpham,v.soluong,v.c_nhucauvattu_id,sp.md_sanpham_id
-          FROM dbo.c_nhucauvattu_ycmvt v JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=v.md_sanpham_id
-          WHERE v.c_nhucauvattu_id=N'4f4bf1332fd44dd2911ee10324138240'
-           AND sp.ma_sanpham IN (N'001-116',N'001-153',N'001-157',N'001-178',N'003-048',N'003-365')
-          ORDER BY sp.ma_sanpham
-          '@ | Set-Content -Encoding UTF8 "audit/ycm-material.sql"
-          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/ycm-material.sql" -OutputDirectory "audit/ycm-material"
-          Write-Host "=== RESULT-YCM-MATERIAL ==="
-          Get-Content "audit/ycm-material/result.csv" | Select-Object -First 110
+          SELECT TOP(25) req.sochungtu,req.md_trangthai_id,req.c_kehoachmuavt_id,COUNT(li.c_yeucaumuavt_cdh_id) AS lines
+           FROM dbo.c_yeucaumuavt req LEFT JOIN dbo.c_yeucaumuavt_cdh li ON li.c_yeucaumuavt_id=req.c_yeucaumuavt_id
+           WHERE req.sochungtu=N'YCM/00110/26'
+           GROUP BY req.sochungtu,req.md_trangthai_id,req.c_kehoachmuavt_id
+          '@ | Set-Content -Encoding UTF8 "audit/req-all-status.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/req-all-status.sql" -OutputDirectory "audit/req-all-status"
+          Write-Host "=== RESULT-REQ-ALL-STATUS ==="
+          Get-Content "audit/req-all-status/result.csv" | Select-Object -First 110
           @'
-          SELECT TOP(65) sp.ma_sanpham,v.soluong,v.sl_daxuat,v.md_lenhsanxuat_tosx_id,v.md_lenhsanxuat_id
-          FROM dbo.md_lenhsanxuat_vattu v
-          JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=v.md_sanpham_id
-          WHERE v.md_lenhsanxuat_tosx_id=N'e902f9c904df46b4bbf3f89da291fa41'
-          ORDER BY sp.ma_sanpham
-          '@ | Set-Content -Encoding UTF8 "audit/target-vattu.sql"
-          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/target-vattu.sql" -OutputDirectory "audit/target-vattu"
-          Write-Host "=== RESULT-TARGET-VATTU ==="
-          Get-Content "audit/target-vattu/result.csv" | Select-Object -First 110
-          @'
-          SELECT TOP(90) sp.ma_sanpham,v.soluong,v.sp1,v.sp2,v.sp3,v.md_lenhsanxuat_tosx_id
-          FROM dbo.md_lenhsanxuat_tosx_vattu v JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=v.md_sanpham_id
-          WHERE v.md_lenhsanxuat_tosx_id=N'e902f9c904df46b4bbf3f89da291fa41'
-          ORDER BY sp.ma_sanpham
-          '@ | Set-Content -Encoding UTF8 "audit/target-vattu-to.sql"
-          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/target-vattu-to.sql" -OutputDirectory "audit/target-vattu-to"
-          Write-Host "=== RESULT-TARGET-VATTU-TO ==="
-          Get-Content "audit/target-vattu-to/result.csv" | Select-Object -First 110
-          @'
-          SELECT TOP(10) d.sochungtu,sp.ma_sanpham,c.md_sanpham_bom_id,c.sl_dathang,c.sl_conlai
-          FROM dbo.c_dongdsdh c JOIN dbo.c_danhsachdathang d ON d.c_danhsachdathang_id=c.c_danhsachdathang_id
-          JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=c.md_sanpham_id
-          WHERE d.so_po=N'001/HABITAT HOME DECOR-26' AND sp.ma_sanpham=N'42-04600-CW-16'
-          '@ | Set-Content -Encoding UTF8 "audit/all-dongdsdh.sql"
-          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/all-dongdsdh.sql" -OutputDirectory "audit/all-dongdsdh"
-          Write-Host "=== RESULT-ALL-DONGDSDH ==="
-          Get-Content "audit/all-dongdsdh/result.csv" | Select-Object -First 110
+          SELECT d.so_po,d.sochungtu,d.trangthai,d.c_danhsachdathang_id,
+           (SELECT COUNT_BIG(*) FROM dbo.c_dongdsdh li WHERE li.c_danhsachdathang_id=d.c_danhsachdathang_id) AS item_count
+           FROM dbo.c_danhsachdathang d WHERE d.so_po=N'001/HABITAT HOME DECOR-26'
+          '@ | Set-Content -Encoding UTF8 "audit/copy-status.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/copy-status.sql" -OutputDirectory "audit/copy-status"
+          Write-Host "=== RESULT-COPY-STATUS ==="
+          Get-Content "audit/copy-status/result.csv" | Select-Object -First 110
