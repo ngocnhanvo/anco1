@@ -1,0 +1,119 @@
+name: Anco1 - one-off audit active orders with orphan product NCC
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/anco1-orphan-ncc-active-orders-audit-oneoff.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: windows-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect HIEULUC orders via read-only SQL
+        shell: pwsh
+        env:
+          ANCO1_SQL_SERVER: ${{ secrets.ANCO1_SQL_SERVER }}
+          ANCO1_SQL_DATABASE: ${{ secrets.ANCO1_SQL_DATABASE }}
+          ANCO1_SQL_USER: ${{ secrets.ANCO1_SQL_USER }}
+          ANCO1_SQL_PASSWORD: ${{ secrets.ANCO1_SQL_PASSWORD }}
+        run: |
+          New-Item -ItemType Directory -Force -Path audit | Out-Null
+          @'
+          SELECT
+           COUNT_BIG(*) AS total_products,
+           SUM(CASE WHEN sp.nhacungung IS NULL THEN 1 ELSE 0 END) AS null_ncc,
+           SUM(CASE WHEN sp.nhacungung = N'86b2d69d3fa3b377c8205443481b4931' THEN 1 ELSE 0 END) AS ncc_group_6409_current,
+           SUM(CASE WHEN sp.nhacungung = N'a37112f5a82643e08a22545ae0446f5b' THEN 1 ELSE 0 END) AS ncc_group_4566_current,
+           SUM(CASE WHEN NULLIF(LTRIM(RTRIM(sp.nhacungung)),N'') IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM dbo.md_doitackinhdoanh d WHERE d.md_doitackinhdoanh_id = sp.nhacungung)
+           THEN 1 ELSE 0 END) AS current_orphan_products
+          FROM dbo.md_sanpham sp
+          '@ | Set-Content -Encoding UTF8 "audit/products.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/products.sql" -OutputDirectory "audit/products"
+          Write-Host "=== PRODUCTS ==="
+          Get-Content "audit/products/result.csv" | Select-Object -First 28
+          @'
+          WITH impacted AS (
+           SELECT dh.c_danhsachdathang_id AS order_id, dh.so_po, dh.sochungtu, l.c_dongdsdh_id AS line_id,
+                  sp.ma_sanpham, sp.nhacungung AS product_ncc, l.md_doitackinhdoanh_id AS line_ncc,
+                  CASE WHEN sp.nhacungung IN (N'86b2d69d3fa3b377c8205443481b4931',N'a37112f5a82643e08a22545ae0446f5b') THEN 1 ELSE 0 END AS known_bad_product,
+                  CASE WHEN l.md_doitackinhdoanh_id IN (N'86b2d69d3fa3b377c8205443481b4931',N'a37112f5a82643e08a22545ae0446f5b') THEN 1 ELSE 0 END AS known_bad_line,
+                  CASE WHEN NULLIF(LTRIM(RTRIM(sp.nhacungung)),N'') IS NOT NULL
+                      AND NOT EXISTS (SELECT 1 FROM dbo.md_doitackinhdoanh v WHERE v.md_doitackinhdoanh_id=sp.nhacungung)
+                      THEN 1 ELSE 0 END AS any_bad_product,
+                  CASE WHEN NULLIF(LTRIM(RTRIM(l.md_doitackinhdoanh_id)),N'') IS NOT NULL
+                      AND NOT EXISTS (SELECT 1 FROM dbo.md_doitackinhdoanh v WHERE v.md_doitackinhdoanh_id=l.md_doitackinhdoanh_id)
+                      THEN 1 ELSE 0 END AS any_bad_line
+           FROM dbo.c_danhsachdathang dh
+           INNER JOIN dbo.c_dongdsdh l ON l.c_danhsachdathang_id=dh.c_danhsachdathang_id
+           LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=l.md_sanpham_id
+           WHERE dh.trangthai=N'HIEULUC'
+          )
+          SELECT
+           COUNT(DISTINCT order_id) AS active_orders_total,
+           COUNT_BIG(*) AS active_order_lines_total,
+           COUNT(DISTINCT CASE WHEN known_bad_product=1 OR known_bad_line=1 THEN order_id END) AS affected_orders_known_2_ids,
+           COUNT(DISTINCT CASE WHEN known_bad_product=1 THEN order_id END) AS affected_orders_product_id,
+           COUNT(DISTINCT CASE WHEN known_bad_line=1 THEN order_id END) AS affected_orders_line_id,
+           COUNT(DISTINCT CASE WHEN any_bad_product=1 OR any_bad_line=1 THEN order_id END) AS affected_orders_any_orphan_ncc,
+           SUM(CASE WHEN known_bad_product=1 OR known_bad_line=1 THEN 1 ELSE 0 END) AS affected_lines_known_2_ids,
+           COUNT(DISTINCT CASE WHEN known_bad_product=1 OR known_bad_line=1 THEN ma_sanpham END) AS affected_distinct_product_codes,
+           SUM(CASE WHEN known_bad_product=1 THEN 1 ELSE 0 END) AS lines_with_product_bad,
+           SUM(CASE WHEN known_bad_line=1 THEN 1 ELSE 0 END) AS lines_with_line_bad,
+           SUM(CASE WHEN known_bad_line=1 AND known_bad_product=0 THEN 1 ELSE 0 END) AS lines_only_saved_line_bad,
+           SUM(CASE WHEN known_bad_product=1 AND known_bad_line=0 THEN 1 ELSE 0 END) AS lines_only_product_bad,
+           SUM(CASE WHEN known_bad_line=1 AND product_ncc IS NULL THEN 1 ELSE 0 END) AS lines_bad_saved_ncc_product_null
+          FROM impacted
+          '@ | Set-Content -Encoding UTF8 "audit/overview.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/overview.sql" -OutputDirectory "audit/overview"
+          Write-Host "=== OVERVIEW ==="
+          Get-Content "audit/overview/result.csv" | Select-Object -First 28
+          @'
+          WITH impacted AS (
+           SELECT dh.c_danhsachdathang_id AS order_id, dh.so_po, dh.sochungtu, l.c_dongdsdh_id AS line_id,
+                  sp.ma_sanpham, sp.nhacungung AS product_ncc, l.md_doitackinhdoanh_id AS line_ncc,
+                  CASE WHEN sp.nhacungung IN (N'86b2d69d3fa3b377c8205443481b4931',N'a37112f5a82643e08a22545ae0446f5b') THEN 1 ELSE 0 END AS known_bad_product,
+                  CASE WHEN l.md_doitackinhdoanh_id IN (N'86b2d69d3fa3b377c8205443481b4931',N'a37112f5a82643e08a22545ae0446f5b') THEN 1 ELSE 0 END AS known_bad_line,
+                  CASE WHEN NULLIF(LTRIM(RTRIM(sp.nhacungung)),N'') IS NOT NULL
+                      AND NOT EXISTS (SELECT 1 FROM dbo.md_doitackinhdoanh v WHERE v.md_doitackinhdoanh_id=sp.nhacungung)
+                      THEN 1 ELSE 0 END AS any_bad_product,
+                  CASE WHEN NULLIF(LTRIM(RTRIM(l.md_doitackinhdoanh_id)),N'') IS NOT NULL
+                      AND NOT EXISTS (SELECT 1 FROM dbo.md_doitackinhdoanh v WHERE v.md_doitackinhdoanh_id=l.md_doitackinhdoanh_id)
+                      THEN 1 ELSE 0 END AS any_bad_line
+           FROM dbo.c_danhsachdathang dh
+           INNER JOIN dbo.c_dongdsdh l ON l.c_danhsachdathang_id=dh.c_danhsachdathang_id
+           LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=l.md_sanpham_id
+           WHERE dh.trangthai=N'HIEULUC'
+          )
+          SELECT TOP(120) so_po, sochungtu,
+           COUNT_BIG(*) AS affected_lines,
+           COUNT(DISTINCT ma_sanpham) AS affected_distinct_products,
+           SUM(CASE WHEN known_bad_product=1 THEN 1 ELSE 0 END) AS lines_bad_product,
+           SUM(CASE WHEN known_bad_line=1 THEN 1 ELSE 0 END) AS lines_bad_order_ncc,
+           MIN(CASE WHEN known_bad_product=1 OR known_bad_line=1 THEN ma_sanpham END) AS example_product_code
+          FROM impacted
+          WHERE known_bad_product=1 OR known_bad_line=1
+          GROUP BY order_id, so_po, sochungtu
+          ORDER BY affected_lines DESC, so_po
+          '@ | Set-Content -Encoding UTF8 "audit/orders.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/orders.sql" -OutputDirectory "audit/orders"
+          Write-Host "=== ORDERS ==="
+          Get-Content "audit/orders/result.csv" | Select-Object -First 122
+          @'
+          SELECT TOP(25) dh.so_po, dh.sochungtu, dh.trangthai,
+           sp.ma_sanpham, sp.nhacungung AS product_ncc, l.md_doitackinhdoanh_id AS order_line_ncc,
+           l.sl_dathang
+          FROM dbo.c_danhsachdathang dh
+          JOIN dbo.c_dongdsdh l ON l.c_danhsachdathang_id=dh.c_danhsachdathang_id
+          JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=l.md_sanpham_id
+          WHERE dh.so_po=N'001/HABITAT HOME DECOR-26' AND sp.ma_sanpham=N'42-04600-CW-16'
+          ORDER BY l.c_dongdsdh_id
+          '@ | Set-Content -Encoding UTF8 "audit/habitat-check.sql"
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "audit/habitat-check.sql" -OutputDirectory "audit/habitat-check"
+          Write-Host "=== HABITAT-CHECK ==="
+          Get-Content "audit/habitat-check/result.csv" | Select-Object -First 28
