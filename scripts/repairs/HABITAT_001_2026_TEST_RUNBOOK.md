@@ -9,7 +9,7 @@ Ngày đối chiếu SQL chỉ đọc: **01/12/2026**. Không sửa dữ liệu 
 - Mã thành phẩm `42-04600-CW-16` số lượng **20**, cột nhà cung ứng trỏ ID không có đối tác; plan/LSX không chứa BOM id. BOM hiện tại `42-04600-CW-16_Ver2.0` (hiệu lực 20/11, nhập 30/11) có **18 vật tư trực tiếp + 1 BTP thô** `42-04600-CW` theo tỷ lệ 1:1.
 - BOM `42-04600-CW_Ver2.0` (hiệu lực 20/11, nhập 28/11) có **6 vật tư**. LSX cũ thiếu dòng hàng thô lẫn **18 + 6 vật tư** thuộc hai tầng BOM.
 - Yêu cầu vật tư nguồn `c_nhucauvattu_id=4f4bf1332fd44dd2911ee10324138240`; phiếu `YCM/00110/26` **SOANTHAO**, chưa gắn kế hoạch mua. **17/24 mã vật tư** đã có dòng nhu cầu và dòng YCM, **7 mã** chưa có.
-- Trong DB đang kết nối không thấy `LSX/00838/26` trên screenshot: đó có thể là dữ liệu test khác. Không dùng ID/số chứng từ test để đối chiếu với production.
+- Đã xác nhận **5** LSX2 của đơn trên DB TEST, từ `LSX/00835/26` đến `LSX/00839/26`; hai LSX2 liên quan phục hồi là **Đúc Rót `LSX/00838/26`** và **Hoàn Thiện 2 `LSX/00839/26`**. Chỉ áp dụng kết luận này cho DB TEST đã kiểm chứng.
 
 ## Nhu cầu theo BOM cho số lượng 20 (chưa trừ tồn kho)
 
@@ -48,7 +48,7 @@ Ngày đối chiếu SQL chỉ đọc: **01/12/2026**. Không sửa dữ liệu 
 2. Trên giao diện TEST, dùng case có sẵn `CA01CopyDonHang_MD01LenhSanXuatKHDH` (nếu cần bản so sánh): sao chép PO thành **SOANTHAO**, kiểm tra đúng 43 dòng, số lượng; bản sao có mã PO mới. Không hiệu lực bản sao trên production.
 3. Trên TEST, chạy `HABITAT_001_2026_TEST_VERIFY.sql` với `@ExpectApplied=0` và **lưu kết quả PVC, PNKNB, giao dịch kho trước sửa**. Sau đó mở script `HABITAT_001_2026_recover_missing_raw_TEST.sql`. Giữ `@Apply=0` để xem 24 dòng delta, 7 dòng sẽ tạo mới. Nếu preflight fail, **dừng, không sửa tay để qua guard**.
 4. Muốn áp dụng trên TEST, đặt `@Apply=1`, `@ConfirmTestOnly=1`, `@ExpectedTestDatabase` và `@ExpectedTestSqlServer` bằng đúng tên TEST. Script tự chặn DB/server khác, kiểm tra snapshot, chạy transaction, rollback khi không đạt guard/postcondition.
-5. **Kiểm chứng TEST**: số dòng LSX BTP thô tăng **1**, VT ToSX thêm **18 trực tiếp + 6 từ thô**, backup tăng tương ứng; dòng cũ không thay số lượng. `YCM/00110/26` từ **135 lên 142 dòng**, 17 mã cập nhật, 7 mã thêm. `c_nhucauvattu_ycmvt` thêm 7 dòng; 24 lượng yêu cầu đúng BOM và làm tròn ở cuối.
+5. **Kiểm chứng TEST**: số dòng LSX BTP thô tăng **1**, VT ToSX thêm **18 VT trực tiếp + 1 BTP của thành phẩm + 6 VT cấp BTP**, backup tăng tương ứng; dòng cũ không thay số lượng. `YCM/00110/26` từ **135 lên 142 dòng**, 17 mã cập nhật, 7 mã thêm. `c_nhucauvattu_ycmvt` thêm 7 dòng; 24 lượng yêu cầu đúng BOM và làm tròn ở cuối.
 6. Chạy `HABITAT_001_2026_TEST_VERIFY.sql` với `@ExpectApplied=1` trên **cùng TEST DB**: các phép đếm và đối chiếu 24 dòng phải PASS. **Đối chiếu kho và chứng từ trước/sau**: ba PVC, sáu PNKNB, `md_kho_giaodich` phải hoàn toàn không thay đổi. Xuất và so sánh cả ID, trạng thái, số lượng; không suy ra an toàn chỉ từ số dòng bằng nhau. In lại LSX, bảng nhu cầu/yêu cầu mua trên TEST; đối chiếu mục tiêu nghiệp vụ khách.
 7. **Sau khi nghiệm thu TEST**, mới lập phương án triển khai production có backup, cửa sổ bảo trì, ghi log trước/sau, kèm kịch bản rollback; chạy lại preflight vì dữ liệu production có thể đã thay đổi.
 
@@ -98,9 +98,9 @@ Kiểm tra DB: tổ `148ccf5ec6ad426497b1285c9ef0f1f7` (STT 9999) có **18** v�
 
 **Phát hiện lỗi liên kết thật:** dòng `md_lenhsanxuat_tosx_cdh` cho BTP thô thiếu `lsxCT`, nhưng dòng thành phẩm cha đã có `lsxCT=LSX/00839/26` tham chiếu `md_lenhsanxuat2`. Do `MD_01_LenhSanXuatKHVT` (Vật tư cần) nối `vt -> cdh -> md_lenhsanxuat2`, 6 vật tư BTP không được tính qua JOIN này.
 
-**Sửa DB TEST đã thành công:** [run 46591180921](https://github.com/ngocnhanvo/anco1/actions/runs/46591180921) — cập nhật duy nhất `lsxCT` BTP kế thừa từ cha; transaction COMMIT, kiểm tra **6/6** VT BTP nối qua `md_lenhsanxuat2`. Không thêm/xóa dòng VT, không thay chứng từ kho. Script phục hồi chính đã bổ sung sao chép `existing.lsxCT` khi tạo dòng BTP; script VERIFY bổ sung kiểm tra hậu điều kiện.
+**Lịch sử đã được khắc phục:** [run 46591180921](https://github.com/ngocnhanvo/anco1/actions/runs/46591180921) từng gán BTP kế thừa `lsxCT=LSX/00839/26` từ thành phẩm. Dù 6 vật tư BTP JOIN được ở thời điểm đó, phép gán **sai xưởng**; đã sửa lại trên TEST vào cùng ngày. Script phục hồi và VERIFY hiện kiểm tra riêng xưởng của BTP, không sao chép từ thành phẩm.
 
-**Kiểm tra độc lập sau COMMIT:** [run 46591374136](https://github.com/ngocnhanvo/anco1/actions/runs/46591374136) **PASS** sau khi SQL kết nối lại: tổ thành phẩm **18** vật tư, tổ BTP **6** vật tư, liên kết cùng LSX2 `LSX/00839/26`; lọc theo `Mã Vật Tư LIKE '%42-04600-CW%'` trả **0** dòng do đó là mã thành phẩm, không phải mã nguyên vật liệu. Workflow kiểm chứng đã được xóa khỏi nhánh sau khi thành công.
+**Kết quả lịch sử trước sửa cuối:** [run 46591374136](https://github.com/ngocnhanvo/anco1/actions/runs/46591374136) khi đó cho thấy 18 vật tư thành phẩm, 6 vật tư BTP, cùng nối về `LSX/00839/26`. **Không dùng kết quả LSX2 này làm nghiệm thu cuối** vì liên kết của BTP đã được sửa sang `LSX/00838/26`. Xem phần kết quả KHDHTC mới ở dưới.
 
 **Hạn chế:** Chưa có kiểm thử trực tiếp trình duyệt/log yêu cầu HTTP của ảnh chụp. Lỗi `notData(404)` có thể đến từ nhánh `oper_action=noSel` trong handler, nhưng không được kết luận đó chính là nguyên nhân ảnh chụp nếu thiếu request thực tế. Xóa bộ lọc **Mã Vật Tư** và chọn lại tổ để kiểm tra 18 dòng trên UI.
 
@@ -116,6 +116,25 @@ Từ ảnh BOM do người dùng cung cấp, thành phẩm `42-04600-CW-16_Ver2.
 - Đã cập nhật cả script phục hồi tổng thể `HABITAT_001_2026_recover_missing_raw_TEST.sql` để lần sau tạo đủ 19 dòng cấp cha, và `HABITAT_001_2026_TEST_VERIFY.sql` để kiểm tra 19 dòng cùng phân loại BTP. Script `HABITAT_001_2026_add_missing_BTP_TEST.sql` là bản sửa bù dùng một lần trên TEST, chặn chèn trùng.
 - **Chưa có nghiệm thu trình duyệt thực tế** sau khi sửa. Người dùng chọn xưởng đúng `STT 9999`, tab Vật tư hoặc Tổng vật tư rồi lọc `42-04600-CW` để xác nhận trên UI.
 - Các chứng từ PVC, PNKNB và giao dịch kho không được sửa trong lệnh bù này; chưa merge PR vào master/production.
+
+## Kiểm tra chính xác `MD_01_LenhSanXuatKHDHTC` và sửa liên kết LSX2 — 01/12/2026
+
+Đã đọc trực tiếp `ad_module` của `MD_01_LenhSanXuatKHDHTC` trên DB TEST (không suy đoán theo tên code):
+
+- **SELECT**: `sp.ma_sanpham` và `SUM(cdh.sl_chiato - ISNULL(cdh.sl_chiato2,0) - ISNULL(cdh.sl_datncc,0) - ISNULL(cdh.sl_datncc2,0)) AS sl_dat`.
+- **FROM**: `md_lenhsanxuat_tosx_cdh cdh`, LEFT JOIN `md_lenhsanxuat lsx`, LEFT JOIN `md_lenhsanxuat2 lsx2 ON lsx2.sochungtu=cdh.lsxCT`, LEFT JOIN `md_sanpham sp`, LEFT JOIN `md_donvitinhsanpham dvt`.
+- **WHERE**: `AND lsx2.md_lenhsanxuat2_id='@id'`.
+- **GROUP BY**: `sp.md_sanpham_id,sp.ma_sanpham,dvt.ten_dvt`. **ORDER BY**: `sp.ma_sanpham`.
+
+Người dùng gửi ảnh đang chọn **`LSX/00838/26` (XƯỞNG ĐÚC RÓT)**. Thành phẩm `42-04600-CW-16` có `md_sanpham.phongbanId` thuộc **XƯỞNG HOÀN THIỆN 2** và `lsxCT=LSX/00839/26`, nên không nên xuất hiện trên LSX2/00838. Mã BTP `42-04600-CW` có `phongbanId` khớp **XƯỞNG ĐÚC RÓT** (`70bd1ee5f8bf4a1ca40e0b498f3d7416`) và nằm trong tổ `stt=9998`. Do lỗi bù trước đó BTP bị gán `lsxCT=LSX/00839/26` thay vì LSX của xưởng mình.
+
+- [Audit SQL cấu hình và xưởng — run 46593311270](https://github.com/ngocnhanvo/anco1/actions/runs/46593311270): **PASS**. Trước sửa: `00838` có 6 dòng, `00839` 8 dòng; dòng BTP có `sl_chiato=20` nhưng JOIN sai LSX2, trong khi thành phẩm cha đã đúng `00839`.
+- [Sửa có transaction — run 46593577953](https://github.com/ngocnhanvo/anco1/actions/runs/46593577953): **ĐÃ COMMIT SQL** cập nhật duy nhất `md_lenhsanxuat_tosx_cdh.lsxCT` của BTP từ `00839` sang `00838`, kèm `lsxTen` từ chứng từ đích. Run này hiện **failure** vì script PowerShell kiểm chứng sau COMMIT so sánh chuỗi `20` với `20.0000`, **không phải** lỗi transaction SQL.
+- [Kiểm chứng độc lập cuối — run 46593812970](https://github.com/ngocnhanvo/anco1/actions/runs/46593812970): **SUCCESS**, kết nối SQL mới và kiểm tra theo kiểu số: `LSX/00838/26` có `42-04600-CW` số lượng **20**, `LSX/00839/26` có `42-04600-CW-16` số lượng **20**; mỗi mã chỉ có một dòng; số dòng tổ theo LSX2 là **7/7**. Cả LSX cũ giữ **390 vật tư + 390 backup** và phiếu YCM **142 dòng**.
+- Chỉ cập nhật bản ghi BTP thuộc `LSX/00385/26`; không sửa `ad_module`, không chèn thêm `md_lenhsanxuat_tosx_vattu`, không thay nhu cầu mua hay chứng từ kho.
+- File `HABITAT_001_2026_correct_BTP_lsxCT_TEST.sql` lưu script sửa bù 1 lần; script phục hồi tổng thể `HABITAT_001_2026_recover_missing_raw_TEST.sql` hiện chọn LSX2 bằng **xưởng thực tế** của BTP và kế hoạch, thay vì kế thừa `lsxCT` từ thành phẩm. `HABITAT_001_2026_TEST_VERIFY.sql` cũng đã đổi hậu điều kiện: BTP → **00838**, thành phẩm → **00839**.
+
+**Chưa thao tác trên trình duyệt WebForms sau khi sửa**. Trên TEST, chọn `LSX/00838/26` để thấy BTP, chuyển sang `LSX/00839/26` để thấy thành phẩm; không kỳ vọng hai mã xuất hiện trong cùng một xưởng.
 
 ## Phạm vi và hạn chế
 
