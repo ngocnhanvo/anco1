@@ -55,7 +55,7 @@ jobs:
                 $code=[string]$reader['code']
                 $qty=[decimal]$reader['quantity']
                 $lines=[long]$reader['rows_present']
-                Write-Host "KHDHTC $doc / $code: $qty in $lines line(s)"
+                Write-Host "KHDHTC $doc / $($code): $qty in $lines line(s)"
                 if($qty -ne [decimal]20 -or $lines -ne 1){ throw 'Unexpected aggregate quantity' }
                 if($doc -eq 'LSX/00838/26' -and $code -eq '42-04600-CW') {$foundRaw=$true}
                 elseif($doc -eq 'LSX/00839/26' -and $code -eq '42-04600-CW-16') {$foundRoot=$true}
