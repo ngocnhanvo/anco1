@@ -1,0 +1,117 @@
+/*
+HABITAT 001 - READ ONLY TEST baseline/after verification.
+Run on the same isolated TEST clone before and after the repair.
+@ExpectApplied = 0: BEFORE; 1: AFTER.
+No INSERT/UPDATE/DELETE/EXEC here. Export result grids to compare snapshots.
+*/
+SET NOCOUNT ON;
+DECLARE @ExpectApplied bit = 0;
+DECLARE @PO nvarchar(150) = N'001/HABITAT HOME DECOR-26';
+DECLARE @LSXNo nvarchar(60) = N'LSX/00385/26';
+DECLARE @RequestNo nvarchar(60) = N'YCM/00110/26';
+DECLARE @NeedId varchar(32) = '4f4bf1332fd44dd2911ee10324138240';
+DECLARE @RootCode nvarchar(80) = N'42-04600-CW-16';
+DECLARE @RawCode nvarchar(80) = N'42-04600-CW';
+DECLARE @LSXId varchar(32) = (
+    SELECT TOP (1) md_lenhsanxuat_id FROM dbo.md_lenhsanxuat
+    WHERE sochungtu=@LSXNo AND donhang_thamchieu=@PO
+);
+DECLARE @RequestId varchar(32) = (
+    SELECT TOP (1) c_yeucaumuavt_id FROM dbo.c_yeucaumuavt
+    WHERE sochungtu=@RequestNo AND c_nhucauvattu_id=@NeedId
+);
+DECLARE @RootId varchar(32) = (
+    SELECT TOP (1) md_sanpham_id FROM dbo.md_sanpham WHERE ma_sanpham=@RootCode
+);
+DECLARE @RawId varchar(32) = (
+    SELECT TOP (1) md_sanpham_id FROM dbo.md_sanpham WHERE ma_sanpham=@RawCode
+);
+IF @LSXId IS NULL OR @RequestId IS NULL OR @RootId IS NULL OR @RawId IS NULL
+    THROW 51101, 'Missing HABITAT documents/products; verify TEST snapshot', 1;
+
+SELECT DB_NAME() AS database_checked, @@SERVERNAME AS sql_server_checked,
+       CASE WHEN @ExpectApplied=1 THEN 'AFTER' ELSE 'BEFORE' END AS test_phase,
+       @PO AS source_order,@LSXNo AS original_lsx,@RequestNo AS draft_request;
+
+DECLARE @Actual TABLE (test_name varchar(50) PRIMARY KEY,actual_count bigint,expected_count bigint);
+INSERT INTO @Actual (test_name,actual_count,expected_count)
+SELECT 'raw_lsx_lines',COUNT_BIG(*),CASE WHEN @ExpectApplied=1 THEN 1 ELSE 0 END
+FROM dbo.md_lenhsanxuat_tosx_cdh WHERE md_lenhsanxuat_id=@LSXId AND md_sanpham_id=@RawId
+UNION ALL
+SELECT 'direct_materials',COUNT_BIG(*),CASE WHEN @ExpectApplied=1 THEN 18 ELSE 0 END
+FROM dbo.md_lenhsanxuat_tosx_vattu WHERE md_lenhsanxuat_id=@LSXId AND sp1=@RootCode AND sp2=@RootCode
+UNION ALL
+SELECT 'raw_materials',COUNT_BIG(*),CASE WHEN @ExpectApplied=1 THEN 6 ELSE 0 END
+FROM dbo.md_lenhsanxuat_tosx_vattu WHERE md_lenhsanxuat_id=@LSXId AND sp1=@RawCode AND sp2=@RootCode
+UNION ALL
+SELECT 'direct_backup',COUNT_BIG(*),CASE WHEN @ExpectApplied=1 THEN 18 ELSE 0 END
+FROM dbo.md_lenhsanxuat_tosx_vattuBackup WHERE md_lenhsanxuat_id=@LSXId AND sp1=@RootCode AND sp2=@RootCode
+UNION ALL
+SELECT 'raw_backup',COUNT_BIG(*),CASE WHEN @ExpectApplied=1 THEN 6 ELSE 0 END
+FROM dbo.md_lenhsanxuat_tosx_vattuBackup WHERE md_lenhsanxuat_id=@LSXId AND sp1=@RawCode AND sp2=@RootCode
+UNION ALL
+SELECT 'purchase_request_lines',COUNT_BIG(*),CASE WHEN @ExpectApplied=1 THEN 142 ELSE 135 END
+FROM dbo.c_yeucaumuavt_cdh WHERE c_yeucaumuavt_id=@RequestId;
+SELECT test_name, actual_count,expected_count,
+       CASE WHEN actual_count=expected_count THEN 'PASS' ELSE 'FAIL' END AS result
+FROM @Actual ORDER BY test_name;
+
+IF EXISTS (SELECT 1 FROM @Actual WHERE actual_count<>expected_count)
+    THROW 51102, 'HABITAT TEST row counts differ from expected BEFORE/AFTER state', 1;
+
+-- Material demand/request coverage after APPLY: all 24 individual material codes.
+IF @ExpectApplied=1
+BEGIN
+    DECLARE @ExpectedMaterials TABLE (material_code nvarchar(80) NOT NULL PRIMARY KEY);
+    INSERT INTO @ExpectedMaterials(material_code) VALUES
+       (N'001-022'),(N'001-103'),(N'003-002'),(N'003-003'),
+       (N'003-006'),(N'003-015'),(N'003-016'),(N'003-017'),
+       (N'003-018'),(N'003-043'),(N'011-089'),(N'011-092'),
+       (N'011-259'),(N'011-279'),(N'011-326'),(N'011-427'),
+       (N'011-446'),(N'013-112'),(N'001-116'),(N'001-153'),
+       (N'001-157'),(N'001-178'),(N'003-048'),(N'003-365');
+
+    SELECT e.material_code, n.soluong AS demand_qty, r.soluong_yeucau AS request_qty,
+           CASE WHEN n.c_nhucauvattu_ycmvt_id IS NULL OR r.c_yeucaumuavt_cdh_id IS NULL
+                          OR r.soluong_yeucau<>CAST(ROUND(n.soluong,2) AS decimal(18,2))
+                THEN 'FAIL' ELSE 'PASS' END AS result
+    FROM @ExpectedMaterials e
+    LEFT JOIN dbo.md_sanpham p ON p.ma_sanpham=e.material_code
+    LEFT JOIN dbo.c_nhucauvattu_ycmvt n ON n.md_sanpham_id=p.md_sanpham_id
+                                      AND n.c_nhucauvattu_id=@NeedId
+    LEFT JOIN dbo.c_yeucaumuavt_cdh r ON r.md_sanpham_id=p.md_sanpham_id
+                                     AND r.c_yeucaumuavt_id=@RequestId
+    ORDER BY e.material_code;
+
+    IF EXISTS (
+        SELECT 1 FROM @ExpectedMaterials e
+        LEFT JOIN dbo.md_sanpham p ON p.ma_sanpham=e.material_code
+        LEFT JOIN dbo.c_nhucauvattu_ycmvt n ON n.md_sanpham_id=p.md_sanpham_id
+                                        AND n.c_nhucauvattu_id=@NeedId
+        LEFT JOIN dbo.c_yeucaumuavt_cdh r ON r.md_sanpham_id=p.md_sanpham_id
+                                       AND r.c_yeucaumuavt_id=@RequestId
+        WHERE n.c_nhucauvattu_ycmvt_id IS NULL OR r.c_yeucaumuavt_cdh_id IS NULL
+           OR r.soluong_yeucau<>CAST(ROUND(n.soluong,2) AS decimal(18,2))
+    ) THROW 51103, 'Missing or mismatched material demand/request after TEST apply', 1;
+END;
+
+-- Export ALL three result sets below BEFORE and AFTER.
+-- Their counts, identities, states and quantities must be compared externally.
+-- These are snapshots; do not infer unchanged warehouse data from row counts alone.
+SELECT 'PVC' AS document_type, sochungtu, md_vanchuyennoibo_id AS document_id,
+       md_trangthai_id AS document_status, ngaycapnhat
+FROM dbo.md_vanchuyennoibo
+WHERE donhang_thamchieu=@PO OR chungtu_lenhsx=@LSXNo
+ORDER BY sochungtu,md_vanchuyennoibo_id;
+
+SELECT 'PNKNB' AS document_type, sochungtu, md_nhapkhonb_id AS document_id,
+       trangthai AS document_status, ngaycapnhat
+FROM dbo.md_nhapkhonb
+WHERE donhang_thamchieu=@PO OR chungtu_lenhsx=@LSXNo
+ORDER BY sochungtu,md_nhapkhonb_id;
+
+SELECT md_kho_giaodich_id,donhang,lsx,dongnhapxuat,dongvanchuyen,
+       md_sanpham_id,md_kho_id,soluong_dichchuyen,ngaycapnhat
+FROM dbo.md_kho_giaodich
+WHERE donhang=@PO OR lsx=@LSXNo
+ORDER BY md_kho_giaodich_id;
