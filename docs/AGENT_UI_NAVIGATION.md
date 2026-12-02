@@ -1,0 +1,33 @@
+# Anco1 — điều khiển UI bằng Windows AI Bridge
+
+Ngày khảo sát: 2026-12-02. Phạm vi: Anco1 development/test trên máy cá nhân, không phải Azure DevOps hoặc database chính thức. Dùng chung Windows AI Bridge (không cài Agent/extension thứ hai, không dùng LLM API).
+
+## Confirmed — mã nguồn Anco1
+
+- `eman_ver3/Default.aspx.cs` chuyển hướng đến `Security.UrlBase() + "/MainPage.aspx"`.
+- `eman_ver3/MainPage.aspx` dựng vùng menu bên trái `td.menu`, vùng nội dung và gọi `loadMenu('Menu/Menu.htm')`.
+- `eman_ver3/View/Menu/Menu.htm` tải menu động qua `Controller/JqGridModify/JQGridMD_00_MNZModify.ashx?oper=loadMenu`. Tên file thực tế trong Git là `Controller/JQGridModify/JQGridMD_00_MNZModify.ashx`.
+- Handler `LoadMenu` (khoảng dòng 405–465) chỉ trả các menu hoạt động, menu cấp 1 theo quyền role/user và nhóm cha tương ứng.
+- Menu cấp 0 là `.menu_td_menuchinh div[id^="div_"][onclick]`, handler `loadMenucon(ma_menu, ten_menu)`. Click mở/đóng bảng con; tùy cấu hình có thể đóng nhóm khác. Nhãn là span trực tiếp bên trong div.
+- Menu cấp 1 là `.menu_td_menuchinh td[id^="td_"][onclick]`, handler `loadContent(ma_menu, url, ten_menu, ten_menu_cha)`. Nhãn là `span.nhan_pre`. Handler ghi nhận menu hiện hành, breadcrumb và gọi `loadPage('Menu/Content/Content.aspx')`. Tùy cấu hình có thể tự ẩn menu.
+- Hover chỉ thay đổi màu/độ đậm. Không mặc định Anco1 có ribbon `#ribbon`, `add_tab` hay `#tabs-main` của AncoTrading.
+- `eman_ver3/js/VNN_script/GridFunction_Load.js`: `loadPage` tải nội dung qua AJAX vào `.noidung`. URL trang chính không đổi không có nghĩa là điều hướng thất bại.
+
+## Confirmed — kết nối máy cá nhân
+
+- [agent.status](https://github.com/ngocnhanvo/windows-ai-bridge/issues/1#issuecomment-7349025119): Agent v0.6.6, scoped-browser-controls, self-update enabled.
+- [browser.active](https://github.com/ngocnhanvo/windows-ai-bridge/issues/1#issuecomment-7349038166): Chrome phản hồi snapshot; chưa phải màn hình Anco1.
+- [browser.controls](https://github.com/ngocnhanvo/windows-ai-bridge/issues/1#issuecomment-7349063692): thử phạm vi `http://localhost/anco1/` trả `TARGET_TAB_NOT_FOUND`. URL này là giả định kiểm tra, chưa xác nhận URL thực tế của bản test.
+- Chưa click menu Anco1, chưa đọc grid Anco1 trực tiếp. Không đánh dấu nghiệm thu UI thành công.
+
+## Gap và bước nghiệm thu
+
+Bridge v0.6.6 nhận các điều khiển HTML phổ thông, jqGrid và selector ribbon đặc thù AncoTrading. Code `windows-ai-bridge/extension/background.js`, `collect` và `moduleUrl`, chưa nhận div/td menu Anco1 ở trên. Sau khi có tab test và xác nhận URL/DOM, bổ sung nhận diện chặt chẽ theo đúng handler, phạm vi trang, ID và vùng menu Anco1; không cho phép onclick tùy ý hoặc bỏ cơ chế pageToken. Kiểm thử selector, từ chối handler khác, và không ảnh hưởng AncoTrading. Chạy CI Windows/Linux và chỉ cập nhật stable-agent theo quy trình bridge đã có.
+
+1. Xác minh tab Anco1 test đã mở và đăng nhập; dùng URL thực tế để khóa phạm vi lệnh.
+2. Đọc controls, mở một nhóm menu và đọc lại để thấy các mục con; chọn mục chỉ đọc đã đối chiếu source.
+3. Xác minh module hiển thị và tải xong; phân biệt click thành công với kết quả backend. Nếu có module con, đọc handler tương ứng trước khi bấm.
+4. Kiểm thử filter, master/detail, selected-state và pager theo từng module; không suy rộng cơ chế multiselect/filter từ AncoTrading. Đọc source OnSelectRow và handler tải dữ liệu trước khi chọn dòng.
+5. Không gửi mật khẩu, token, thông tin khách hàng hoặc giá trị dữ liệu nhạy cảm vào issue; không thao tác Lưu, Xóa, Hiệu lực, tạo phiếu hoặc sửa dữ liệu trong đợt khảo sát. Dùng chung Agent và launcher hiện có. Ghi kết quả live và bằng chứng vào tài liệu này.
+
+Chỉ cập nhật tài liệu repository dev ở bước này. Không thay đổi code nghiệp vụ, Azure DevOps hay database. Không tuyên bố bridge đã hỗ trợ menu Anco1 khi chưa bổ sung/kiểm thử.
