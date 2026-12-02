@@ -2,6 +2,8 @@
 
 **Phạm vi:** Chỉ đơn `001/HABITAT HOME DECOR-26`; nguồn sửa là bản TEST được kiểm chứng bằng SQL ngày 01/12/2026. Chưa thực thi trên production. **Không chạy các script TEST cũ trực tiếp trên production và không chép đè bảng / restore cả DB TEST.**
 
+> **Đã cấu hình sẵn theo ảnh SSMS ngày 02/12/2026:** SQL Server `ANCOSERVER\\SQLEXPRESS`, database `emanAnco1` (trong SQL literal chỉ cần một dấu `\`). Không cần sửa tên Server/DB nếu `SELECT @@SERVERNAME, DB_NAME()` trả đúng hai giá trị này. **Vẫn phải xem kết quả truy vấn trên máy production** vì tên kết nối SSMS đôi khi khác `@@SERVERNAME`. Không bỏ bảo vệ kiểm tra server/database nếu không khớp. `@Apply=0`, `@ConfirmProductionWrite=0`, `@ExpectApplied=0` vẫn là mặc định.
+
 ## Files
 
 - `HABITAT_001_2026_01_PREVIEW_APPLY_PRODUCTION.sql` — script chính: lấy BOM hiện có trên DB đích, tính 24 số lượng vật tư, ghi 19 dòng sản phẩm/BTP cấp thành phẩm (18 vật tư + 1 BTP) và 6 dòng vật tư BTP vào LSX, tạo thêm một BTP CDH, cập nhật nhu cầu và YCM có sẵn. Mặc định **@Apply = 0**, không ghi. Để ghi, phải bật **@Apply=1, @ConfirmProductionWrite=1, @ExpectedProductionDatabase, @ExpectedProductionSqlServer** bằng đúng tên thực tế; script có transaction và ROLLBACK khi lỗi.
@@ -28,11 +30,11 @@ SELECT DB_NAME() AS connected_database,
        SYSDATETIMEOFFSET() AS checked_at;
 ```
 
-Ghi lại **đúng từng ký tự** hai tên. Nếu có nhiều instance hoặc Always On, kiểm tra đúng node/instance đang cho phép ghi.
+Ghi lại **đúng từng ký tự** hai tên. File SQL đã điền sẵn `emanAnco1` và `ANCOSERVER\\SQLEXPRESS`. Nếu `@@SERVERNAME` trả giá trị khác tên Object Explorer, kiểm tra lại cấu hình và xác nhận đúng máy trước khi điều chỉnh tên cho khớp; không xóa hoặc vô hiệu hóa điều kiện bảo vệ. Nếu có nhiều instance hoặc Always On, kiểm tra đúng node/instance đang cho phép ghi.
 
-**Bước 3 — chụp trạng thái BEFORE.** Mở bản sao local của `02_VERIFY_PRODUCTION.sql`. Điền `@ExpectedProductionDatabase`, `@ExpectedProductionSqlServer` bằng hai tên từ bước 2. Giữ `@ExpectApplied=0`, chạy và **lưu toàn bộ kết quả truy vấn vào file ở máy nội bộ**. Bản gốc đã nghiệm thu ở TEST kỳ vọng: trước sửa **0 dòng BTP mới**; 0 dòng vật tư/backup cấp cha và BTP; YCM có **135 dòng**. Cả DB production có thể đã thay đổi; nếu bất kỳ dòng `FAIL` hoặc THROW, **DỪNG**.
+**Bước 3 — chụp trạng thái BEFORE.** Mở bản sao local của `02_VERIFY_PRODUCTION.sql`. Hai biến `@ExpectedProductionDatabase`, `@ExpectedProductionSqlServer` đã được điền sẵn theo ảnh. Đối chiếu chúng với kết quả ở bước 2; chỉ chỉnh nếu tên nội bộ được xác minh khác. Giữ `@ExpectApplied=0`, chạy và **lưu toàn bộ kết quả truy vấn vào file ở máy nội bộ**. Bản gốc đã nghiệm thu ở TEST kỳ vọng: trước sửa **0 dòng BTP mới**; 0 dòng vật tư/backup cấp cha và BTP; YCM có **135 dòng**. Cả DB production có thể đã thay đổi; nếu bất kỳ dòng `FAIL` hoặc THROW, **DỪNG**.
 
-**Bước 4 — PREVIEW tính lại trên production.** Mở `01_PREVIEW_APPLY_PRODUCTION.sql` trong SSMS, điền tên server/database đúng. Giữ `@Apply=0` và `@ConfirmProductionWrite=0`. Chạy và lưu 24 dòng delta + lượng nhu cầu/YCM trước/sau. Script kiểm tra:
+**Bước 4 — PREVIEW tính lại trên production.** Mở `01_PREVIEW_APPLY_PRODUCTION.sql` trong SSMS, kiểm tra tên server/database đã điền sẵn và giữ `@Apply=0` và `@ConfirmProductionWrite=0`. Chạy và lưu 24 dòng delta + lượng nhu cầu/YCM trước/sau. Script kiểm tra:
 - Đơn có đúng 43 dòng, 20 chiếc `42-04600-CW-16`; LSX gốc `LSX/00385/26`.
 - BOM hiện hành của thành phẩm và BTP khớp hai ID/phiên bản và **24 mã/định mức** đã xác minh. 18 vật tư trực tiếp + 1 BTP `42-04600-CW` tỷ lệ 1:1 + 6 vật tư cấp BTP.
 - Kế hoạch/BTP/LSX2 của đúng xưởng: thành phẩm → `LSX/00839/26` (Hoàn Thiện 2); BTP → `LSX/00838/26` (Đúc Rót). **Không dùng chung lsxCT**.
