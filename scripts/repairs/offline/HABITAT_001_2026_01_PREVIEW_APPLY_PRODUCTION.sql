@@ -19,14 +19,19 @@ Never bypass a guard to force a write. Update the plan on a separate clone.
 No direct Internet/SQL connection to production is required. DO NOT commit
 production credentials, .bak files or production query exports to GitHub.
 Prepared from TEST-approved migration 2026-12-01; not executed on production.
+Approved SQL connection for this package (from SSMS screenshot):
+  DB = emanAnco1; SQL Server instance = ANCOSERVER\SQLEXPRESS.
+IMPORTANT: @@SERVERNAME can differ from SSMS Object Explorer due to SQL
+instance registration; compare SELECT @@SERVERNAME, DB_NAME() on the target
+before running. Do not bypass the exact-target guard.
 */
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 
 DECLARE @Apply bit = 0;
 DECLARE @ConfirmProductionWrite bit = 0;
-DECLARE @ExpectedProductionDatabase sysname = N'REPLACE_WITH_PRODUCTION_DB_NAME';
-DECLARE @ExpectedProductionSqlServer sysname = N'REPLACE_WITH_PRODUCTION_SQL_SERVER_NAME';
+DECLARE @ExpectedProductionDatabase sysname = N'emanAnco1';
+DECLARE @ExpectedProductionSqlServer sysname = N'ANCOSERVER\SQLEXPRESS';
 
 DECLARE @PO nvarchar(150) = N'001/HABITAT HOME DECOR-26';
 DECLARE @LSXNo nvarchar(60) = N'LSX/00385/26';
@@ -378,9 +383,10 @@ BEGIN
     RETURN;
 END;
 
-IF @ConfirmProductionWrite<>1 OR @ExpectedProductionDatabase=N'REPLACE_WITH_PRODUCTION_DB_NAME'
-   OR @ExpectedProductionSqlServer=N'REPLACE_WITH_PRODUCTION_SQL_SERVER_NAME'
-   THROW 51016, 'Production sign-off and exact approved database/server names must be filled in', 1;
+IF @ConfirmProductionWrite<>1
+   OR NULLIF(LTRIM(RTRIM(@ExpectedProductionDatabase)),N'') IS NULL
+   OR NULLIF(LTRIM(RTRIM(@ExpectedProductionSqlServer)),N'') IS NULL
+   THROW 51016, 'Production sign-off and approved database/server are required', 1;
 
 IF DB_NAME()<>@ExpectedProductionDatabase OR CONVERT(nvarchar(128),@@SERVERNAME)<>@ExpectedProductionSqlServer
    THROW 51017, 'Database/server differs from the approved offline production target. Write refused.', 1;
