@@ -2,7 +2,7 @@
 
 **Phạm vi:** Chỉ đơn `001/HABITAT HOME DECOR-26`; nguồn sửa là bản TEST được kiểm chứng bằng SQL ngày 01/12/2026. Chưa thực thi trên production. **Không chạy các script TEST cũ trực tiếp trên production và không chép đè bảng / restore cả DB TEST.**
 
-> **Đã cấu hình sẵn theo ảnh SSMS ngày 02/12/2026:** SQL Server `ANCOSERVER\\SQLEXPRESS`, database `emanAnco1` (trong SQL literal chỉ cần một dấu `\`). Không cần sửa tên Server/DB nếu `SELECT @@SERVERNAME, DB_NAME()` trả đúng hai giá trị này. **Vẫn phải xem kết quả truy vấn trên máy production** vì tên kết nối SSMS đôi khi khác `@@SERVERNAME`. Không bỏ bảo vệ kiểm tra server/database nếu không khớp. `@Apply=0`, `@ConfirmProductionWrite=0`, `@ExpectApplied=0` vẫn là mặc định.
+> **Đã cấu hình sẵn theo ảnh SSMS ngày 02/12/2026:** SQL Server `ANCOSERVER\SQLEXPRESS`, database `emanAnco1` (trong SQL literal chỉ cần một dấu `\`). Không cần sửa tên Server/DB nếu `SELECT @@SERVERNAME, DB_NAME()` trả đúng hai giá trị này. **Vẫn phải xem kết quả truy vấn trên máy production** vì tên kết nối SSMS đôi khi khác `@@SERVERNAME`. Không bỏ bảo vệ kiểm tra server/database nếu không khớp. `@Apply=0`, `@ConfirmProductionWrite=0`, `@ExpectApplied=0` vẫn là mặc định.
 
 ## Files
 
@@ -30,7 +30,7 @@ SELECT DB_NAME() AS connected_database,
        SYSDATETIMEOFFSET() AS checked_at;
 ```
 
-Ghi lại **đúng từng ký tự** hai tên. File SQL đã điền sẵn `emanAnco1` và `ANCOSERVER\\SQLEXPRESS`. Nếu `@@SERVERNAME` trả giá trị khác tên Object Explorer, kiểm tra lại cấu hình và xác nhận đúng máy trước khi điều chỉnh tên cho khớp; không xóa hoặc vô hiệu hóa điều kiện bảo vệ. Nếu có nhiều instance hoặc Always On, kiểm tra đúng node/instance đang cho phép ghi.
+Ghi lại **đúng từng ký tự** hai tên. File SQL đã điền sẵn `emanAnco1` và `ANCOSERVER\SQLEXPRESS`. Nếu `@@SERVERNAME` trả giá trị khác tên Object Explorer, kiểm tra lại cấu hình và xác nhận đúng máy trước khi điều chỉnh tên cho khớp; không xóa hoặc vô hiệu hóa điều kiện bảo vệ. Nếu có nhiều instance hoặc Always On, kiểm tra đúng node/instance đang cho phép ghi.
 
 **Bước 3 — chụp trạng thái BEFORE.** Mở bản sao local của `02_VERIFY_PRODUCTION.sql`. Hai biến `@ExpectedProductionDatabase`, `@ExpectedProductionSqlServer` đã được điền sẵn theo ảnh. Đối chiếu chúng với kết quả ở bước 2; chỉ chỉnh nếu tên nội bộ được xác minh khác. Giữ `@ExpectApplied=0`, chạy và **lưu toàn bộ kết quả truy vấn vào file ở máy nội bộ**. Bản gốc đã nghiệm thu ở TEST kỳ vọng: trước sửa **0 dòng BTP mới**; 0 dòng vật tư/backup cấp cha và BTP; YCM có **135 dòng**. Cả DB production có thể đã thay đổi; nếu bất kỳ dòng `FAIL` hoặc THROW, **DỪNG**.
 
