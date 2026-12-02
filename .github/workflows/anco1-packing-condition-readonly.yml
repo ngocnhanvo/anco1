@@ -60,26 +60,11 @@ jobs:
             $q.Dispose()
             $tx=$conn.BeginTransaction([System.Data.IsolationLevel]::ReadCommitted)
             try {
-          $results['config'] = Invoke-AuditQuery @'
-          SELECT ma_column,label,ten_column,index_cot,mota,editable,hidden,edittype,editoptions,formoptions,disable_modify,hoatdong FROM dbo.ad_column WHERE ma_module='MD_00_PVCDG' AND (ma_column IN ('kiemtra','sctdathang','tukho','denkho') OR ma_column LIKE '%kiemtra%') ORDER BY ma_column
+          $results['pending'] = Invoke-AuditQuery @'
+          WITH po AS (SELECT c_danhsachdathang_id,sochungtu,so_po,md_trangthai_id,trangthai,donhangtron FROM dbo.c_danhsachdathang WHERE HASHBYTES('SHA2_256',CONVERT(nvarchar(250),LTRIM(RTRIM(so_po))))=CONVERT(binary(32),'bdd48f4f4ee9e7bff0475497bccac9d609e17e143dfeb0797d3ce2f987df3e2f',2)) SELECT v.sochungtu,v.md_trangthai_id,k.ma_kho AS source_code,k.ten_kho AS source_name,l.ma_kho AS destination_code,l.ten_kho AS destination_name,CONVERT(varchar(10),v.ngaydenghi,23) AS request_date,COUNT(c.md_vanchuyennoibo_cdvc_id) AS lines,SUM(CASE WHEN ISNULL(c.soluong_muonchuyen,0)>0 THEN 1 ELSE 0 END) AS positive_planned_lines,SUM(ISNULL(c.soluong_muonchuyen,0)) AS planned,SUM(ISNULL(c.soluong_dichchuyen,0)) AS moved FROM dbo.md_vanchuyennoibo v JOIN po p ON p.so_po=v.donhang_thamchieu LEFT JOIN dbo.md_vanchuyennoibo_cdvc c ON c.md_vanchuyennoibo_id=v.md_vanchuyennoibo_id LEFT JOIN dbo.md_kho k ON k.md_kho_id=v.tukho LEFT JOIN dbo.md_kho l ON l.md_kho_id=v.denkho WHERE v.loaichuyen='VANCNBCTKGH' GROUP BY v.sochungtu,v.md_trangthai_id,k.ma_kho,k.ten_kho,l.ma_kho,l.ten_kho,v.ngaydenghi
           '@
-          $results['options'] = Invoke-AuditQuery @'
-          SELECT ma_selectoption,ten_selectoption,from_sql,where_sql FROM dbo.ad_selectoption a WHERE EXISTS (SELECT 1 FROM dbo.ad_column c WHERE c.ma_module='MD_00_PVCDG' AND c.ma_column IN ('sctdathang','tukho','denkho') AND LEN(a.ma_selectoption)>2 AND CHARINDEX(a.ma_selectoption,c.editoptions)>0)
-          '@
-          $results['role_flags'] = Invoke-AuditQuery @'
-          SELECT c.ma_column,COUNT_BIG(*) AS role_count,r.disableEdit,r.disableView,r.hoatdong FROM dbo.ad_role_mmcol r JOIN dbo.ad_column c ON c.ad_column_id=r.ad_column_id WHERE c.ma_module='MD_00_PVCDG' AND c.ma_column IN ('kiemtra','sctdathang') GROUP BY c.ma_column,r.disableEdit,r.disableView,r.hoatdong
-          '@
-          $results['order_state'] = Invoke-AuditQuery @'
-          WITH po AS (SELECT c_danhsachdathang_id,sochungtu,so_po,md_trangthai_id,trangthai FROM dbo.c_danhsachdathang WHERE HASHBYTES('SHA2_256',CONVERT(nvarchar(250),LTRIM(RTRIM(so_po))))=CONVERT(binary(32),'bdd48f4f4ee9e7bff0475497bccac9d609e17e143dfeb0797d3ce2f987df3e2f',2)) SELECT sochungtu,md_trangthai_id,trangthai FROM po
-          '@
-          $results['counts'] = Invoke-AuditQuery @'
-          WITH po AS (SELECT c_danhsachdathang_id,sochungtu,so_po,md_trangthai_id,trangthai FROM dbo.c_danhsachdathang WHERE HASHBYTES('SHA2_256',CONVERT(nvarchar(250),LTRIM(RTRIM(so_po))))=CONVERT(binary(32),'bdd48f4f4ee9e7bff0475497bccac9d609e17e143dfeb0797d3ce2f987df3e2f',2)) SELECT COUNT_BIG(*) AS lines, SUM(CASE WHEN sp.md_sanpham_id IS NULL THEN 1 ELSE 0 END) AS missing_product,SUM(CASE WHEN sp.md_sanpham_id IS NOT NULL AND ISNULL(d.sl_dathang,0)-ISNULL(d.sl_giamhanngach,0)>ISNULL(d.sl_nhaphang,0) THEN 1 ELSE 0 END) AS insufficient_lines,SUM(CASE WHEN sp.md_sanpham_id IS NOT NULL AND ISNULL(d.sl_dathang,0)-ISNULL(d.sl_giamhanngach,0)>ISNULL(d.sl_nhaphang,0) THEN ISNULL(d.sl_dathang,0)-ISNULL(d.sl_giamhanngach,0)-ISNULL(d.sl_nhaphang,0) ELSE 0 END) AS shortage,SUM(CASE WHEN sp.md_sanpham_id IS NOT NULL AND ISNULL(d.sl_nhaphang,0)>ISNULL(d.sl_donggoiTP,0) THEN 1 ELSE 0 END) AS eligible_lines,SUM(ISNULL(d.sl_dathang,0)) AS ordered,SUM(ISNULL(d.sl_giamhanngach,0)) AS reduced,SUM(ISNULL(d.sl_nhaphang,0)) AS received,SUM(ISNULL(d.sl_donggoiTP,0)) AS packed FROM po p JOIN dbo.c_dongdsdh d ON d.c_danhsachdathang_id=p.c_danhsachdathang_id LEFT JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=d.md_sanpham_id
-          '@
-          $results['existing'] = Invoke-AuditQuery @'
-          WITH po AS (SELECT c_danhsachdathang_id,sochungtu,so_po,md_trangthai_id,trangthai FROM dbo.c_danhsachdathang WHERE HASHBYTES('SHA2_256',CONVERT(nvarchar(250),LTRIM(RTRIM(so_po))))=CONVERT(binary(32),'bdd48f4f4ee9e7bff0475497bccac9d609e17e143dfeb0797d3ce2f987df3e2f',2)) SELECT v.loaichuyen,v.md_trangthai_id,COUNT_BIG(*) AS n FROM dbo.md_vanchuyennoibo v JOIN po p ON p.so_po=v.donhang_thamchieu WHERE v.loaichuyen IN ('VCTPDG','VANCNBCTKGH') GROUP BY v.loaichuyen,v.md_trangthai_id
-          '@
-          $results['examples'] = Invoke-AuditQuery @'
-          WITH po AS (SELECT c_danhsachdathang_id,sochungtu,so_po,md_trangthai_id,trangthai FROM dbo.c_danhsachdathang WHERE HASHBYTES('SHA2_256',CONVERT(nvarchar(250),LTRIM(RTRIM(so_po))))=CONVERT(binary(32),'bdd48f4f4ee9e7bff0475497bccac9d609e17e143dfeb0797d3ce2f987df3e2f',2)) SELECT TOP (5) sp.ma_sanpham,ISNULL(d.sl_dathang,0) AS ordered,ISNULL(d.sl_giamhanngach,0) AS reduced,ISNULL(d.sl_nhaphang,0) AS received,ISNULL(d.sl_donggoiTP,0) AS packed FROM po p JOIN dbo.c_dongdsdh d ON d.c_danhsachdathang_id=p.c_danhsachdathang_id JOIN dbo.md_sanpham sp ON sp.md_sanpham_id=d.md_sanpham_id ORDER BY sp.ma_sanpham
+          $results['selector'] = Invoke-AuditQuery @'
+          WITH po AS (SELECT c_danhsachdathang_id,sochungtu,so_po,md_trangthai_id,trangthai,donhangtron FROM dbo.c_danhsachdathang WHERE HASHBYTES('SHA2_256',CONVERT(nvarchar(250),LTRIM(RTRIM(so_po))))=CONVERT(binary(32),'bdd48f4f4ee9e7bff0475497bccac9d609e17e143dfeb0797d3ce2f987df3e2f',2)) SELECT p.trangthai,p.donhangtron,CASE WHEN p.trangthai='HIEULUC' AND ISNULL(p.donhangtron,0)=0 AND EXISTS(SELECT 1 FROM dbo.c_dongdsdh d WHERE d.c_danhsachdathang_id=p.c_danhsachdathang_id AND ISNULL(d.sl_nhaphang,0)>0 AND ISNULL(d.sl_donggoiTP,0)<=ISNULL(d.sl_nhaphang,0)) THEN 1 ELSE 0 END AS visible_for_packing FROM po p
           '@
             } finally {$tx.Rollback();$tx.Dispose()}
             $json=$results | ConvertTo-Json -Depth 8 -Compress
