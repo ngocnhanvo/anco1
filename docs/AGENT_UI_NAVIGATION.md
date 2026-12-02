@@ -31,3 +31,10 @@ Bridge v0.6.6 nhận các điều khiển HTML phổ thông, jqGrid và selector
 5. Không gửi mật khẩu, token, thông tin khách hàng hoặc giá trị dữ liệu nhạy cảm vào issue; không thao tác Lưu, Xóa, Hiệu lực, tạo phiếu hoặc sửa dữ liệu trong đợt khảo sát. Dùng chung Agent và launcher hiện có. Ghi kết quả live và bằng chứng vào tài liệu này.
 
 Chỉ cập nhật tài liệu repository dev ở bước này. Không thay đổi code nghiệp vụ, Azure DevOps hay database. Không tuyên bố bridge đã hỗ trợ menu Anco1 khi chưa bổ sung/kiểm thử.
+
+## Cập nhật live và bản sửa v0.6.7
+
+- Chrome đã đăng nhập tại `http://localhost/anco1/MainPage.aspx`. [browser.active](https://github.com/ngocnhanvo/windows-ai-bridge/issues/1#issuecomment-7349153458) trả 295 inputs, 115 tables (tổng DOM, không phải dữ liệu đang hiển thị).
+- `browser.controls` trên v0.6.6 trả danh sách rỗng, xác nhận cần bộ nhận diện sidebar riêng.
+- Bridge private [97a8469](https://github.com/ngocnhanvo/windows-ai-bridge/commit/97a846918592fa21c5352625ff90237615b98c3c) bổ sung hai mẫu điều hướng đã đối chiếu source, chỉ cho localhost/anco1/MainPage.aspx, xác thực ID, handler, URL nội bộ và pageToken. Không cho phép onclick tùy ý; giữ cơ chế AncoTrading. Kiểm thử giả lập nhóm cha, menu con, token cũ, URL ngoài phạm vi và handler sai.
+- Public [CI](https://github.com/ngocnhanvo/windows-ai-bridge-actions/actions/runs/46908982982) đối chiếu 49/49 blob đúng. Chưa coi CI là nghiệm thu Chrome thật; cần cập nhật Agent rồi đọc và click controls trực tiếp.
