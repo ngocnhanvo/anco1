@@ -4,13 +4,15 @@ Execute on the isolated production SQL Server with SSMS or sqlcmd.
 @ExpectApplied=0: BEFORE repair. @ExpectApplied=1: AFTER repair.
 Never run AFTER check before completion; do not weaken checks on mismatch.
 This file has SELECT and THROW only. Store results on isolated machine.
+SQL target pre-filled based on SSMS screenshot: emanAnco1 on ANCOSERVER\SQLEXPRESS.
+Check actual SELECT @@SERVERNAME and DB_NAME() on the target first.
 */
 SET NOCOUNT ON;
 DECLARE @ExpectApplied bit = 0;
-DECLARE @ExpectedProductionDatabase sysname=N'REPLACE_WITH_PRODUCTION_DB_NAME';
-DECLARE @ExpectedProductionSqlServer sysname=N'REPLACE_WITH_PRODUCTION_SQL_SERVER_NAME';
-IF @ExpectedProductionDatabase=N'REPLACE_WITH_PRODUCTION_DB_NAME'
- OR @ExpectedProductionSqlServer=N'REPLACE_WITH_PRODUCTION_SQL_SERVER_NAME'
+DECLARE @ExpectedProductionDatabase sysname=N'emanAnco1';
+DECLARE @ExpectedProductionSqlServer sysname=N'ANCOSERVER\SQLEXPRESS';
+IF NULLIF(LTRIM(RTRIM(@ExpectedProductionDatabase)),N'') IS NULL
+ OR NULLIF(LTRIM(RTRIM(@ExpectedProductionSqlServer)),N'') IS NULL
  OR DB_NAME()<>@ExpectedProductionDatabase
  OR CONVERT(nvarchar(128),@@SERVERNAME)<>@ExpectedProductionSqlServer
  THROW 51701, 'Offline production verifier: target database/server not approved',1;
