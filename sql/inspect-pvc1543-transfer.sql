@@ -16,3 +16,4 @@ SELECT (SELECT COUNT(*) FROM voucher) AS voucher_count,
        (SELECT COALESCE(SUM(c.soluong_dachuyen),0) FROM dbo.md_vanchuyennoibo_cdvc c JOIN voucher v ON v.md_vanchuyennoibo_id=c.md_vanchuyennoibo_id) AS transferred,
        (SELECT COUNT(*) FROM dbo.md_kho_giaodich gd JOIN voucher v ON gd.md_kho_id=v.denkho WHERE gd.dongnhapxuat=N'PVC/01543/26') AS receiving_count,
        (SELECT COALESCE(SUM(gd.soluong_dichchuyen),0) FROM dbo.md_kho_giaodich gd JOIN voucher v ON gd.md_kho_id=v.denkho WHERE gd.dongnhapxuat=N'PVC/01543/26') AS receiving_quantity
+-- verification rerun after UI HIEULUC 2026-12-03T02:34Z
