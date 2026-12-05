@@ -1,5 +1,5 @@
 WITH kh AS (
-  SELECT k.c_kehoachdathang_id,k.c_nhucauvattu_id
+  SELECT k.c_kehoachdathang_id
   FROM c_kehoachdathang k
   JOIN c_danhsachdathang d ON d.c_danhsachdathang_id=k.c_danhsachdathang_id
   WHERE d.so_po='005/ANNAMANCO-26'
