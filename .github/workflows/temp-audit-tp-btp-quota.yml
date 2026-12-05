@@ -1,0 +1,129 @@
+name: TEMP - Validate TP stock vs BTP quota reduction
+
+on:
+  push:
+    branches:
+      - audit-annamanco-similar-20261205
+    paths:
+      - '.github/workflows/temp-audit-tp-btp-quota.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: windows-latest
+    timeout-minutes: 4
+    steps:
+      - name: Audit TP PVC split and BTP quota reduction
+        shell: pwsh
+        env:
+          ANCO1_SQL_SERVER: ${{ secrets.ANCO1_SQL_SERVER }}
+          ANCO1_SQL_DATABASE: ${{ secrets.ANCO1_SQL_DATABASE }}
+          ANCO1_SQL_USER: ${{ secrets.ANCO1_SQL_USER }}
+          ANCO1_SQL_PASSWORD: ${{ secrets.ANCO1_SQL_PASSWORD }}
+        run: |
+          $ErrorActionPreference='Stop'
+          Add-Type -AssemblyName System.Data
+          $query=@"
+          SET NOCOUNT ON;
+
+          /* 1) Các TP lấy tồn qua >= 2 kho, đã hiệu lực */
+          WITH TP_PVC AS (
+              SELECT
+                  v.donhang_thamchieu AS donhang,
+                  v.c_doichieuhangton_id,
+                  c.md_sanpham_id AS tp_id,
+                  c.tukho AS tsx_id,
+                  COUNT(DISTINCT v.tukho) AS so_kho,
+                  COUNT(DISTINCT v.md_vanchuyennoibo_id) AS so_pvc,
+                  SUM(CAST(ISNULL(c.soluong_dachuyen,c.soluong_dichchuyen) AS decimal(18,5))) AS sl_tp_layton,
+                  MIN(v.sochungtu) AS pvc_dau,
+                  MAX(v.sochungtu) AS pvc_cuoi
+              FROM md_vanchuyennoibo v
+              JOIN md_vanchuyennoibo_cdvc c
+                ON c.md_vanchuyennoibo_id=v.md_vanchuyennoibo_id
+              JOIN md_lenhsanxuat_tosx t
+                ON t.md_lenhsanxuat_tosx_id=c.tukho
+              WHERE v.loaichuyen='VANCNBTC'
+                AND ISNULL(v.laytonTPhoacBTP,0)=1
+                AND v.md_trangthai_id='HIEULUC'
+                AND ISNULL(c.soluong_dachuyen,c.soluong_dichchuyen)>0
+                AND ','+REPLACE(ISNULL(t.phieulayhttp,' '),' ','')+',' LIKE '%,'+v.sochungtu+',%'
+                AND v.donhang_thamchieu LIKE '%-26'
+              GROUP BY v.donhang_thamchieu,v.c_doichieuhangton_id,c.md_sanpham_id,c.tukho
+              HAVING COUNT(DISTINCT v.tukho)>=2
+          ),
+          /* 2) TP code để lần theo đúng nhánh BOM */
+          TP AS (
+              SELECT p.*, s.ma_sanpham AS tp_ma
+              FROM TP_PVC p
+              JOIN md_sanpham s ON s.md_sanpham_id=p.tp_id
+          ),
+          /* 3) Các dòng BTP/VT bị trừ theo nhánh TP này */
+          BTP_PATH AS (
+              SELECT
+                  tp.donhang,tp.c_doichieuhangton_id,tp.tp_id,tp.tp_ma,tp.tsx_id,
+                  tp.so_kho,tp.so_pvc,tp.sl_tp_layton,tp.pvc_dau,tp.pvc_cuoi,
+                  c.md_lenhsanxuat_tosx_cdh_id,
+                  c.md_sanpham_id AS btp_id,
+                  sp.ma_sanpham AS btp_ma,
+                  CAST(ISNULL(c.sl_chiato,0) AS decimal(18,5)) AS sl_chiato,
+                  CAST(ISNULL(c.sl_chiato2,0) AS decimal(18,5)) AS sl_chiato2,
+                  c.macuoi,c.mathaydoi,
+                  c.md_lenhsanxuat_tosx_id AS btp_tsx_id
+              FROM TP tp
+              JOIN md_lenhsanxuat_tosx tcur ON tcur.md_lenhsanxuat_tosx_id=tp.tsx_id
+              JOIN md_lenhsanxuat_tosx tprev
+                ON tprev.md_lenhsanxuat_id=tcur.md_lenhsanxuat_id
+               AND tprev.xuongChinh=tcur.xuongPhu
+              JOIN md_lenhsanxuat_tosx_cdh c
+                ON c.md_lenhsanxuat_tosx_id=tprev.md_lenhsanxuat_tosx_id
+               AND c.macuoi=tp.tp_ma
+               AND c.mathaydoi=tp.tp_ma
+              JOIN md_sanpham sp ON sp.md_sanpham_id=c.md_sanpham_id
+          )
+          SELECT
+              b.donhang,
+              b.tp_ma,
+              b.so_kho,
+              b.so_pvc,
+              b.sl_tp_layton,
+              b.pvc_dau,
+              b.pvc_cuoi,
+              b.btp_ma,
+              b.sl_chiato,
+              b.sl_chiato2 AS sl_btp_da_tru,
+              b.sl_chiato2-b.sl_tp_layton AS lech_tru_btp_vs_tp,
+              b.macuoi,
+              b.mathaydoi,
+              b.tsx_id,
+              b.btp_tsx_id
+          FROM BTP_PATH b
+          WHERE b.sl_chiato2 > b.sl_tp_layton
+          ORDER BY (b.sl_chiato2-b.sl_tp_layton) DESC,b.donhang,b.tp_ma,b.btp_ma;
+          "@
+          $b=[System.Data.SqlClient.SqlConnectionStringBuilder]::new()
+          $b['Data Source']=$env:ANCO1_SQL_SERVER
+          $b['Initial Catalog']=$env:ANCO1_SQL_DATABASE
+          $b['User ID']=$env:ANCO1_SQL_USER
+          $b['Password']=$env:ANCO1_SQL_PASSWORD
+          $b['Encrypt']=$true
+          $b['TrustServerCertificate']=$true
+          $b['Connect Timeout']=15
+          $b['Application Name']='Anco1-TP-BTP-Quota-Audit'
+          $cn=[System.Data.SqlClient.SqlConnection]::new($b.ConnectionString)
+          try {
+            $cn.Open()
+            $cmd=$cn.CreateCommand(); $cmd.CommandText=$query; $cmd.CommandTimeout=90
+            $rd=$cmd.ExecuteReader()
+            $t=[System.Data.DataTable]::new(); $t.Load($rd)
+            $t | Export-Csv -NoTypeInformation -Encoding UTF8 -Path audit-tp-btp.csv
+            Write-Host "Rows=$($t.Rows.Count)"
+          } finally { $cn.Dispose() }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audit-tp-btp-quota
+          path: audit-tp-btp.csv
+          if-no-files-found: error
+          retention-days: 1
