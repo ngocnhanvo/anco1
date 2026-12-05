@@ -20,7 +20,7 @@ src AS (
       'DSDH_LINE' AS row_type,p.ma_sanpham AS item,
       CAST(x.sl_dathang AS decimal(18,4)) AS n1,
       CAST(x.sl_giamhanngach AS decimal(18,4)) AS n2,
-      CAST(x.sl_hanngach AS decimal(18,4)) AS n3,
+      CAST(NULL AS decimal(18,4)) AS n3,
       CAST(x.sl_nhaphang AS decimal(18,4)) AS n4,
       CAST(x.sl_conlai AS decimal(18,4)) AS n5,
       CAST(NULL AS decimal(18,4)) AS n6,
