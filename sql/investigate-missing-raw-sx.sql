@@ -1,55 +1,34 @@
-WITH sp AS (
-  SELECT *
+WITH parent AS (
+  SELECT md_sanpham_id,ma_sanpham
   FROM md_sanpham
-  WHERE ma_sanpham IN ('74-11003-03','001-006','003-043','900-101')
+  WHERE ma_sanpham='74-11003-03-08'
 ),
-bom AS (
-  SELECT
-    b.md_sanpham_bom_id,
-    p.ma_sanpham AS ma_cha,
-    b.ten_phienban,
-    b.trangthai,
-    b.hoatdong,
-    b.ngay_hieuluc,
-    b.ngaytao,
-    b.ngaycapnhat
-  FROM md_sanpham_bom b
-  JOIN md_sanpham p ON p.md_sanpham_id=b.md_sanpham_id
-  WHERE p.ma_sanpham='74-11003-03'
-),
-bomvt AS (
-  SELECT
-    'BOMVT' AS row_type,
-    b.ma_cha AS item,
-    child.ma_sanpham AS child_item,
-    CAST(v.soluong AS varchar(100)) AS c1,
-    CAST(v.lavt AS varchar(100)) AS c2,
-    CAST(v.hoatdong AS varchar(100)) AS c3,
-    b.ten_phienban AS c4,
-    b.trangthai AS c5,
-    CONVERT(varchar(19),b.ngay_hieuluc,120) AS c6,
-    v.md_sanpham_bom_vattu_id AS c7,
-    b.md_sanpham_bom_id AS c8
-  FROM bom b
-  JOIN md_sanpham_bom_vattu v ON v.md_sanpham_bom_id=b.md_sanpham_bom_id
-  JOIN md_sanpham child ON child.md_sanpham_id=v.md_sanpham_id
-),
-master AS (
-  SELECT
-    'PRODUCT' AS row_type,
-    s.ma_sanpham AS item,
-    CAST(NULL AS varchar(100)) AS child_item,
-    CAST(s.sanpham AS varchar(100)) AS c1,
-    CAST(s.ban_thanhpham AS varchar(100)) AS c2,
-    CAST(s.vattu AS varchar(100)) AS c3,
-    CAST(s.muangoai AS varchar(100)) AS c4,
-    ISNULL(s.nhacungung,'') AS c5,
-    ISNULL(s.phongbanId,'') AS c6,
-    ISNULL(s.md_phanxuong_id,'') AS c7,
-    ISNULL(s.md_to_id,'') AS c8
-  FROM sp s
+b AS (
+  SELECT TOP 1 bom.*
+  FROM md_sanpham_bom bom
+  JOIN parent p ON p.md_sanpham_id=bom.md_sanpham_id
+  WHERE bom.ngay_hieuluc <= '2026-09-09T23:59:59'
+  ORDER BY bom.ngay_hieuluc DESC
 )
-SELECT row_type,item,child_item,c1,c2,c3,c4,c5,c6,c7,c8 FROM master
-UNION ALL
-SELECT row_type,item,child_item,c1,c2,c3,c4,c5,c6,c7,c8 FROM bomvt
-ORDER BY row_type,item,child_item
+SELECT
+  p.ma_sanpham AS ma_cha,
+  c.ma_sanpham AS ma_con,
+  v.soluong AS dinhmuc,
+  v.lavt,
+  c.sanpham,
+  c.ban_thanhpham,
+  c.vattu,
+  c.muangoai,
+  ISNULL(c.nhacungung,'') AS nhacungung,
+  ISNULL(c.phongbanId,'') AS phongbanId,
+  b.ten_phienban,
+  b.trangthai,
+  b.hoatdong,
+  CONVERT(varchar(19),b.ngay_hieuluc,120) AS bom_ngay_hieuluc,
+  CONVERT(varchar(19),v.ngaytao,120) AS dong_bom_ngaytao
+FROM b
+JOIN parent p ON 1=1
+JOIN md_sanpham_bom_vattu v ON v.md_sanpham_bom_id=b.md_sanpham_bom_id
+JOIN md_sanpham c ON c.md_sanpham_id=v.md_sanpham_id
+WHERE v.sanphamId=p.md_sanpham_id
+ORDER BY c.ma_sanpham
