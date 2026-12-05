@@ -12,9 +12,6 @@ SELECT
             v.md_lenhsanxuat_tosx_vattu_id,
             v.soluong,
             v.sl_hanngach,
-            v.sl_chiato2,
-            v.sl_datncc,
-            v.sl_datncc2,
             v.sp1,
             v.sp2,
             v.sp3
@@ -29,6 +26,26 @@ SELECT
         ORDER BY sp.ma_sanpham
         FOR JSON PATH
     ) AS vattu_json,
+    (
+        SELECT c.*
+        FROM md_lenhsanxuat_tosx_cdh c
+        WHERE c.lsxCT = N'LSX/00729/26'
+        FOR JSON PATH
+    ) AS cdh_json,
+    (
+        SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, ORDINAL_POSITION
+        FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_NAME = N'md_lenhsanxuat_tosx_vattu'
+        ORDER BY ORDINAL_POSITION
+        FOR JSON PATH
+    ) AS vattu_schema_json,
+    (
+        SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, ORDINAL_POSITION
+        FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_NAME = N'md_lenhsanxuat_tosx_cdh'
+        ORDER BY ORDINAL_POSITION
+        FOR JSON PATH
+    ) AS cdh_schema_json,
     (
         SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, ORDINAL_POSITION
         FROM INFORMATION_SCHEMA.COLUMNS
