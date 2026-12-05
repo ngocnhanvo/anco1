@@ -63,7 +63,8 @@ jobs:
                AND ISNULL(v.bantp,0) = 1
               JOIN md_sanpham spv
                 ON spv.md_sanpham_id = v.md_sanpham_id
-              WHERE ISNULL(v.soluong,0) > 0
+              WHERE lsx.sochungtu LIKE 'LSX/%/26'
+                AND ISNULL(v.soluong,0) > 0
           ),
           RawAgg AS
           (
@@ -104,6 +105,7 @@ jobs:
                 ON d.md_xuatkhonb_id = x.md_xuatkhonb_id
               WHERE x.trangthai = 'HIEULUC'
                 AND ISNULL(x.bosung,0) = 3
+                AND x.chungtu_lenhsx LIKE 'LSX/%/26'
               GROUP BY x.chungtu_lenhsx, d.md_sanpham_id
           ),
           PendingRawExport AS
@@ -118,6 +120,7 @@ jobs:
                 ON d.md_xuatkhonb_id = x.md_xuatkhonb_id
               WHERE x.trangthai <> 'HIEULUC'
                 AND ISNULL(x.bosung,0) = 3
+                AND x.chungtu_lenhsx LIKE 'LSX/%/26'
               GROUP BY x.chungtu_lenhsx, d.md_sanpham_id
           )
           SELECT
