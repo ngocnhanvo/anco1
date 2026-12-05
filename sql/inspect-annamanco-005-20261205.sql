@@ -1,10 +1,42 @@
 SELECT
     DB_NAME() AS database_name,
     (
+        SELECT d.*
+        FROM c_donmuahang d
+        WHERE d.c_donmuahang_id = N'851a8741b9ee4e9ab7c686c8046c64b8'
+        FOR JSON PATH
+    ) AS donmuahang_json,
+    (
+        SELECT t.*
+        FROM md_trangthai t
+        WHERE t.md_trangthai_id = (
+            SELECT d.md_trangthai_id
+            FROM c_donmuahang d
+            WHERE d.c_donmuahang_id = N'851a8741b9ee4e9ab7c686c8046c64b8'
+        )
+        FOR JSON PATH
+    ) AS trangthai_json,
+    (
+        SELECT
+            cd.c_donmuahang_cdmh_id,
+            cd.c_donmuahang_id,
+            sp.ma_sanpham,
+            cd.sl_dadat,
+            cd.sl_dadat2,
+            cd.sl_tonkho,
+            cd.sl_hanngach,
+            cd.saiso,
+            cd.ngaycapnhat,
+            cd.hoatdong
+        FROM c_donmuahang_cdmh cd
+        JOIN md_sanpham sp ON sp.md_sanpham_id = cd.md_sanpham_id
+        WHERE cd.c_donmuahang_cdmh_id = N'90bca4f187eb4b4793fe4ef20f087086'
+        FOR JSON PATH
+    ) AS cdmh_json,
+    (
         SELECT
             sp.ma_sanpham,
             v.md_lenhsanxuat_tosx_vattu_id,
-            v.md_lenhsanxuat_id,
             v.soluong,
             v.sl_hanngach,
             v.sl_giamhanngach,
@@ -14,39 +46,6 @@ SELECT
             v.ngaycapnhat
         FROM md_lenhsanxuat_tosx_vattu v
         JOIN md_sanpham sp ON sp.md_sanpham_id = v.md_sanpham_id
-        WHERE v.md_lenhsanxuat_id = N'6f1d3000b24a47f4b133245870597fcf'
-          AND sp.ma_sanpham IN (N'74-11003-03', N'001-006', N'003-043', N'900-101')
-          AND ISNULL(v.sp1,N'') = N'74-11003-03-08'
-          AND ISNULL(v.sp2,N'') = N'74-11003-03-08'
-          AND ISNULL(v.sp3,N'') = N'74-11003-03-08'
-        ORDER BY sp.ma_sanpham
+        WHERE v.md_lenhsanxuat_tosx_vattu_id = N'cfca46311106442bbba2af572229bbd6'
         FOR JSON PATH
-    ) AS vattu_json,
-    (
-        SELECT TOP (50)
-            cd.c_donmuahang_cdmh_id,
-            cd.c_donmuahang_id,
-            sp.ma_sanpham,
-            cd.sl_dadat,
-            cd.sl_dadat2,
-            cd.sl_tonkho,
-            cd.sl_hanngach,
-            cd.saiso,
-            cd.ngay_hethan,
-            cd.ngaytao,
-            cd.ngaycapnhat,
-            cd.mota,
-            cd.hoatdong
-        FROM c_donmuahang_cdmh cd
-        JOIN md_sanpham sp ON sp.md_sanpham_id = cd.md_sanpham_id
-        WHERE sp.ma_sanpham = N'74-11003-03'
-        ORDER BY ISNULL(cd.ngaycapnhat, cd.ngaytao) DESC
-        FOR JSON PATH
-    ) AS cdmh_candidates_json,
-    (
-        SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, ORDINAL_POSITION
-        FROM INFORMATION_SCHEMA.COLUMNS
-        WHERE TABLE_NAME = N'c_donmuahang'
-        ORDER BY ORDINAL_POSITION
-        FOR JSON PATH
-    ) AS donmuahang_schema_json
+    ) AS vattu_target_json
