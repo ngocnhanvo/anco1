@@ -27,41 +27,60 @@ jobs:
           Add-Type -AssemblyName System.Data
           $query=@"
           SET NOCOUNT ON;
+          WITH TP_PVC AS (
+              SELECT
+                  v.donhang_thamchieu AS donhang,
+                  c.md_sanpham_id AS tp_id,
+                  c.tukho AS tsx_id,
+                  COUNT(DISTINCT v.tukho) AS so_kho,
+                  COUNT(DISTINCT v.md_vanchuyennoibo_id) AS so_pvc,
+                  SUM(CAST(ISNULL(c.soluong_dachuyen,c.soluong_dichchuyen) AS decimal(18,5))) AS sl_tp_layton,
+                  MIN(v.sochungtu) AS pvc_dau,
+                  MAX(v.sochungtu) AS pvc_cuoi
+              FROM md_vanchuyennoibo v
+              JOIN md_vanchuyennoibo_cdvc c ON c.md_vanchuyennoibo_id=v.md_vanchuyennoibo_id
+              JOIN md_lenhsanxuat_tosx t ON t.md_lenhsanxuat_tosx_id=c.tukho
+              WHERE v.loaichuyen='VANCNBTC'
+                AND ISNULL(v.laytonTPhoacBTP,0)=1
+                AND v.md_trangthai_id='HIEULUC'
+                AND ISNULL(c.soluong_dachuyen,c.soluong_dichchuyen)>0
+                AND ','+REPLACE(ISNULL(t.phieulayhttp,' '),' ','')+',' LIKE '%,'+v.sochungtu+',%'
+                AND v.donhang_thamchieu IN ('005/ANNAMANCO-26','199/POTTERYPOT-26')
+              GROUP BY v.donhang_thamchieu,c.md_sanpham_id,c.tukho
+              HAVING COUNT(DISTINCT v.tukho)>=2
+          ),
+          TP AS (
+              SELECT p.*,s.ma_sanpham AS tp_ma
+              FROM TP_PVC p JOIN md_sanpham s ON s.md_sanpham_id=p.tp_id
+          )
           SELECT
-              v.donhang_thamchieu AS donhang,
-              sp.ma_sanpham AS tp_ma,
-              c.tukho AS tsx_id,
-              COUNT(DISTINCT v.tukho) AS so_kho,
-              COUNT(DISTINCT v.md_vanchuyennoibo_id) AS so_pvc,
-              SUM(CAST(ISNULL(c.soluong_dachuyen,c.soluong_dichchuyen) AS decimal(18,5))) AS sl_tp_layton,
-              MIN(v.sochungtu) AS pvc_dau,
-              MAX(v.sochungtu) AS pvc_cuoi,
-              MIN(v.ngaychuyen) AS ngay_pvc_dau,
-              MAX(v.ngaychuyen) AS ngay_pvc_cuoi,
-              ISNULL(dh.md_trangthai_id,'') AS donhang_trangthai,
-              ISNULL(kh.trangthai,'') AS kehoach_trangthai,
-              ISNULL(lsx2.trangthai,'') AS lsx_trangthai,
-              lsx2.ngayketthuc
-          FROM md_vanchuyennoibo v
-          JOIN md_vanchuyennoibo_cdvc c
-            ON c.md_vanchuyennoibo_id=v.md_vanchuyennoibo_id
-          JOIN md_lenhsanxuat_tosx t
-            ON t.md_lenhsanxuat_tosx_id=c.tukho
-          JOIN md_sanpham sp ON sp.md_sanpham_id=c.md_sanpham_id
-          LEFT JOIN c_danhsachdathang dh ON dh.so_po=v.donhang_thamchieu
-          LEFT JOIN c_kehoachdathang kh ON kh.c_kehoachdathang_id=v.c_doichieuhangton_id
-          LEFT JOIN md_lenhsanxuat2 lsx2 ON lsx2.donhang=v.donhang_thamchieu
-          WHERE v.loaichuyen='VANCNBTC'
-            AND ISNULL(v.laytonTPhoacBTP,0)=1
-            AND v.md_trangthai_id='HIEULUC'
-            AND ISNULL(c.soluong_dachuyen,c.soluong_dichchuyen)>0
-            AND ','+REPLACE(ISNULL(t.phieulayhttp,' '),' ','')+',' LIKE '%,'+v.sochungtu+',%'
-            AND v.donhang_thamchieu LIKE '%-26'
-          GROUP BY
-              v.donhang_thamchieu,sp.ma_sanpham,c.tukho,
-              dh.md_trangthai_id,kh.trangthai,lsx2.trangthai,lsx2.ngayketthuc
-          HAVING COUNT(DISTINCT v.tukho)>=2
-          ORDER BY v.donhang_thamchieu,sp.ma_sanpham;
+              tp.donhang,tp.tp_ma,tp.so_kho,tp.so_pvc,tp.sl_tp_layton,tp.pvc_dau,tp.pvc_cuoi,
+              spvt.ma_sanpham AS btp_vattu_ma,
+              CAST(ISNULL(bk.soluong,0) AS decimal(18,6)) AS he_so_bom,
+              CAST(ISNULL(cdh.sl_chiato,0) AS decimal(18,6)) AS sl_tp_ke_hoach,
+              CAST(ISNULL(bk.soluong,0)*ISNULL(cdh.sl_chiato,0) AS decimal(18,6)) AS btp_ban_dau,
+              CAST(ISNULL(bk.soluong,0)*tp.sl_tp_layton AS decimal(18,6)) AS btp_le_ra_bi_tru,
+              CAST(ISNULL(bk.soluong,0)*(ISNULL(cdh.sl_chiato,0)-tp.sl_tp_layton) AS decimal(18,6)) AS btp_le_ra_con,
+              CAST(ISNULL(vt.soluong,0) AS decimal(18,6)) AS btp_dang_ghi_nhan,
+              CAST(
+                ISNULL(bk.soluong,0)*(ISNULL(cdh.sl_chiato,0)-tp.sl_tp_layton)-ISNULL(vt.soluong,0)
+                AS decimal(18,6)
+              ) AS btp_bi_thieu_so_voi_ly_thuyet,
+              CAST(ISNULL(vt.sl_hanngach,0) AS decimal(18,6)) AS btp_sx_da_nhan,
+              bk.sp1,bk.sp2,bk.sp3,tp.tsx_id
+          FROM TP tp
+          JOIN md_lenhsanxuat_tosx_vattuBackup bk
+            ON bk.md_lenhsanxuat_tosx_id=tp.tsx_id
+           AND bk.sp1=tp.tp_ma AND bk.sp2=tp.tp_ma AND bk.sp3=tp.tp_ma
+          JOIN md_lenhsanxuat_tosx_cdh cdh
+            ON cdh.md_lenhsanxuat_tosx_id=bk.md_lenhsanxuat_tosx_id
+           AND cdh.sp1=bk.sp1 AND cdh.macuoi=bk.sp2 AND cdh.mathaydoi=bk.sp3
+          JOIN md_lenhsanxuat_tosx_vattu vt
+            ON vt.md_lenhsanxuat_tosx_id=bk.md_lenhsanxuat_tosx_id
+           AND vt.md_sanpham_id=bk.vt
+           AND vt.sp1=bk.sp1 AND vt.sp2=bk.sp2 AND vt.sp3=bk.sp3
+          JOIN md_sanpham spvt ON spvt.md_sanpham_id=bk.vt
+          ORDER BY tp.donhang,tp.tp_ma,spvt.ma_sanpham;
           "@
           $b=[System.Data.SqlClient.SqlConnectionStringBuilder]::new()
           $b['Data Source']=$env:ANCO1_SQL_SERVER
