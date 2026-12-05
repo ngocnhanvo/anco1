@@ -5,6 +5,7 @@ on:
     branches: [ master ]
     paths:
       - '.github/workflows/anco1-annamanco-readonly-once.yml'
+      - 'sql/inspect-annamanco-005-20261205.sql'
 
 permissions:
   contents: read
