@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   diagnose:
-    runs-on: [self-hosted, Windows]
+    runs-on: windows-latest
     timeout-minutes: 5
     steps:
       - name: Checkout diagnostic branch
