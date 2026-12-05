@@ -8,12 +8,12 @@ WITH expected AS (
         l.md_lenhsanxuat_id,
         c.md_lenhsanxuat_tosx_id,
         c.md_lenhsanxuat_tosx_cdh_id,
+        c.sp1 AS path_sp1,
+        c.macuoi AS path_sp2,
+        c.mathaydoi AS path_sp3,
         p.ma_sanpham AS ma_parent,
-        p.md_sanpham_id AS parent_id,
         child.ma_sanpham AS ma_hang_tho,
         child.md_sanpham_id AS child_id,
-        child.ban_thanhpham,
-        child.vattu,
         bv.soluong AS dinhmuc,
         c.sl_chiato,
         c.bomId
@@ -34,32 +34,26 @@ WITH expected AS (
       AND ISNULL(bv.soluong,0) > 0
 )
 SELECT
-    e.so_po,
-    e.dsdh_sochungtu,
-    e.dsdh_trangthai,
-    e.kh_trangthai,
-    e.lsx_sochungtu,
-    e.ma_parent,
-    e.ma_hang_tho,
-    e.dinhmuc,
-    e.sl_chiato,
-    CAST(ISNULL(e.dinhmuc,0) * ISNULL(e.sl_chiato,0) AS decimal(18,4)) AS expected_qty,
+    e.so_po,e.dsdh_sochungtu,e.dsdh_trangthai,e.kh_trangthai,e.lsx_sochungtu,
+    e.ma_parent,e.ma_hang_tho,e.path_sp1,e.path_sp2,e.path_sp3,e.dinhmuc,e.sl_chiato,
     COUNT(DISTINCT v.md_lenhsanxuat_tosx_vattu_id) AS vattu_rows,
-    CAST(ISNULL(MAX(v.soluong),0) AS decimal(18,4)) AS vattu_qty_max,
-    COUNT(DISTINCT b.md_lenhsanxuat_tosx_vattuBackup_id) AS backup_rows,
-    CAST(ISNULL(MAX(b.soluong),0) AS decimal(18,4)) AS backup_dinhmuc_max,
-    e.bomId
+    COUNT(DISTINCT b.md_lenhsanxuat_tosx_vattuBackup_id) AS backup_rows
 FROM expected e
 LEFT JOIN md_lenhsanxuat_tosx_vattu v
   ON v.md_lenhsanxuat_id = e.md_lenhsanxuat_id
  AND v.md_lenhsanxuat_tosx_id = e.md_lenhsanxuat_tosx_id
  AND v.md_sanpham_id = e.child_id
+ AND ISNULL(v.sp1,'') = ISNULL(e.path_sp1,'')
+ AND ISNULL(v.sp2,'') = ISNULL(e.path_sp2,'')
+ AND ISNULL(v.sp3,'') = ISNULL(e.path_sp3,'')
 LEFT JOIN md_lenhsanxuat_tosx_vattuBackup b
   ON b.md_lenhsanxuat_id = e.md_lenhsanxuat_id
  AND b.md_lenhsanxuat_tosx_id = e.md_lenhsanxuat_tosx_id
  AND b.vt = e.child_id
+ AND ISNULL(b.sp1,'') = ISNULL(e.path_sp1,'')
+ AND ISNULL(b.sp2,'') = ISNULL(e.path_sp2,'')
+ AND ISNULL(b.sp3,'') = ISNULL(e.path_sp3,'')
 GROUP BY
     e.so_po,e.dsdh_sochungtu,e.dsdh_trangthai,e.kh_trangthai,e.lsx_sochungtu,
-    e.ma_parent,e.ma_hang_tho,e.dinhmuc,e.sl_chiato,e.bomId
+    e.ma_parent,e.ma_hang_tho,e.path_sp1,e.path_sp2,e.path_sp3,e.dinhmuc,e.sl_chiato
 ORDER BY e.lsx_sochungtu,e.ma_parent,e.ma_hang_tho
--- trigger diagnostic run
