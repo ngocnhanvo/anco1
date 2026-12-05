@@ -1,0 +1,30 @@
+name: Anco1 - investigate missing raw SX
+
+on:
+  push:
+    branches:
+      - investigate/missing-raw-sx-20261205
+    paths:
+      - sql/investigate-missing-raw-sx.sql
+      - .github/workflows/investigate-missing-raw-sx.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Execute read-only diagnostic
+        shell: pwsh
+        env:
+          ANCO1_SQL_SERVER: ${{ secrets.ANCO1_SQL_SERVER }}
+          ANCO1_SQL_DATABASE: ${{ secrets.ANCO1_SQL_DATABASE }}
+          ANCO1_SQL_USER: ${{ secrets.ANCO1_SQL_USER }}
+          ANCO1_SQL_PASSWORD: ${{ secrets.ANCO1_SQL_PASSWORD }}
+        run: |
+          ./scripts/anco1_sql_readonly.ps1 -QueryFile "sql/investigate-missing-raw-sx.sql" -OutputDirectory "sql-results"
+          Get-Content "sql-results/result.csv"
