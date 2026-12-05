@@ -42,6 +42,7 @@ jobs:
                 ON d.md_xuatkhonb_id = x.md_xuatkhonb_id
               WHERE x.trangthai = 'HIEULUC'
                 AND ISNULL(x.bosung,0) = 3
+                AND x.chungtu_lenhsx LIKE 'LSX/%/26'
                 AND NULLIF(LTRIM(RTRIM(ISNULL(d.lsx_to,''))),'') IS NOT NULL
           ),
           LinkedVattu AS
@@ -105,6 +106,7 @@ jobs:
                 ON d.md_xuatkhonb_id = x.md_xuatkhonb_id
               WHERE x.trangthai <> 'HIEULUC'
                 AND ISNULL(x.bosung,0) = 3
+                AND x.chungtu_lenhsx LIKE 'LSX/%/26'
               GROUP BY x.chungtu_lenhsx, d.md_sanpham_id
           )
           SELECT
