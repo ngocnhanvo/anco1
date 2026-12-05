@@ -25,43 +25,26 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $query = @"
-          WITH target_product AS (
-              SELECT md_sanpham_id, ma_sanpham, mota_tiengviet
-              FROM md_sanpham
-              WHERE ma_sanpham = '74-11003-03'
-          ),
-          target_tosx AS (
-              SELECT DISTINCT md_lenhsanxuat_tosx_id
-              FROM md_lenhsanxuat_tosx_cdh
-              WHERE lsxCT = 'LSX/00729/26'
-          )
           SELECT
-              'VATTU' AS record_type,
-              vt.md_lenhsanxuat_tosx_vattu_id AS record_id,
+              c.md_lenhsanxuat_tosx_cdh_id,
+              c.lsxCT,
+              c.lsxTen,
+              c.macuoi,
+              c.mathaydoi,
+              c.sl_dat,
+              c.sl_dagiao,
+              c.sl_dahoanthanh,
+              c.sl_danhapkho,
+              c.sl_nhapkho,
+              c.md_lenhsanxuat_id,
+              c.md_lenhsanxuat_tosx_id,
               p.ma_sanpham,
-              p.mota_tiengviet,
-              vt.sp1, vt.sp2, vt.sp3,
-              vt.soluong AS qty_need,
-              vt.sl_hanngach AS qty_received,
-              vt.sl_giamhanngach AS qty_reduced,
-              vt.md_lenhsanxuat_tosx_id AS ref_1,
-              CAST('' AS varchar(100)) AS ref_2,
-              CAST(ISNULL(vt.vattu,0) AS varchar(10)) AS flag_1,
-              CAST(ISNULL(vt.bantp,0) AS varchar(10)) AS flag_2
-          FROM md_lenhsanxuat_tosx_vattu vt
-          JOIN target_product p ON p.md_sanpham_id = vt.md_sanpham_id
-          WHERE vt.md_lenhsanxuat_tosx_id IN (SELECT md_lenhsanxuat_tosx_id FROM target_tosx)
-          UNION ALL
-          SELECT
-              'XUAT', d.md_xuatkhonb_cdh_id, p.ma_sanpham, p.mota_tiengviet,
-              '', '', '',
-              d.tong_sl_xuat, d.sl_thucxuat, d.sl_daxuat,
-              x.sochungtu, ISNULL(d.lsx_to,''),
-              x.trangthai, CAST(ISNULL(x.bosung,0) AS varchar(10))
-          FROM md_xuatkhonb x
-          JOIN md_xuatkhonb_cdh d ON d.md_xuatkhonb_id = x.md_xuatkhonb_id
-          JOIN target_product p ON p.md_sanpham_id = d.md_sanpham_id
-          WHERE x.chungtu_lenhsx = 'LSX/00729/26'
+              p.mota_tiengviet
+          FROM md_lenhsanxuat_tosx_cdh c
+          JOIN md_sanpham p ON p.md_sanpham_id = c.md_sanpham_id
+          WHERE p.ma_sanpham = '74-11003-03'
+            AND (c.lsxCT = 'LSX/00729/26' OR c.lsxTen = '005/ANNAMANCO-26')
+          ORDER BY c.macuoi, c.mathaydoi, c.lsxCT
           "@
           Add-Type -AssemblyName System.Data
           $b = [System.Data.SqlClient.SqlConnectionStringBuilder]::new()
