@@ -62,3 +62,4 @@ GROUP BY
     e.so_po,e.dsdh_sochungtu,e.dsdh_trangthai,e.kh_trangthai,e.lsx_sochungtu,
     e.ma_parent,e.ma_hang_tho,e.dinhmuc,e.sl_chiato,e.bomId
 ORDER BY e.lsx_sochungtu,e.ma_parent,e.ma_hang_tho
+-- trigger diagnostic run
