@@ -25,26 +25,40 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $query = @"
+          WITH lsx AS (
+              SELECT TOP 1 sochungtu, donhang, xuongPhu
+              FROM md_lenhsanxuat2
+              WHERE sochungtu = 'LSX/00729/26'
+          ),
+          target_tosx AS (
+              SELECT DISTINCT md_lenhsanxuat_tosx_id
+              FROM md_lenhsanxuat_tosx_cdh
+              WHERE lsxCT = 'LSX/00729/26'
+          ),
+          v AS (
+              SELECT vt.*
+              FROM md_lenhsanxuat_tosx_vattu vt
+              JOIN md_sanpham p ON p.md_sanpham_id = vt.md_sanpham_id
+              WHERE p.ma_sanpham = '74-11003-03'
+                AND vt.md_lenhsanxuat_tosx_id IN (SELECT md_lenhsanxuat_tosx_id FROM target_tosx)
+          )
           SELECT
-              c.md_lenhsanxuat_tosx_cdh_id,
-              c.lsxCT,
-              c.lsxTen,
-              c.macuoi,
-              c.mathaydoi,
-              c.sl_dat,
-              c.sl_dagiao,
-              c.sl_dahoanthanh,
-              c.sl_danhapkho,
-              c.sl_nhapkho,
-              c.md_lenhsanxuat_id,
-              c.md_lenhsanxuat_tosx_id,
-              p.ma_sanpham,
-              p.mota_tiengviet
-          FROM md_lenhsanxuat_tosx_cdh c
-          JOIN md_sanpham p ON p.md_sanpham_id = c.md_sanpham_id
-          WHERE p.ma_sanpham = '74-11003-03'
-            AND (c.lsxCT = 'LSX/00729/26' OR c.lsxTen = '005/ANNAMANCO-26')
-          ORDER BY c.macuoi, c.mathaydoi, c.lsxCT
+              v.md_lenhsanxuat_tosx_vattu_id AS vattu_id,
+              v.sp1, v.sp2, v.soluong, v.sl_hanngach,
+              c.md_lenhsanxuat_tosx_cdh_id AS cdh_id,
+              c.lsxCT, c.lsxTen, c.macuoi, c.mathaydoi,
+              c.sl_dat, c.sl_dagiao, c.sl_dahoanthanh, c.sl_danhapkho, c.sl_nhapkho,
+              c.md_lenhsanxuat_id, c.md_lenhsanxuat_tosx_id
+          FROM v
+          CROSS JOIN lsx l
+          LEFT JOIN md_lenhsanxuat_tosx_cdh c
+            ON c.md_sanpham_id = v.md_sanpham_id
+           AND c.macuoi = v.sp1
+           AND c.mathaydoi = v.sp2
+           AND c.lsxTen = l.donhang
+           AND c.xuongChinh = l.xuongPhu
+           AND c.md_lenhsanxuat_id = v.md_lenhsanxuat_id
+          ORDER BY v.sp1, v.sp2
           "@
           Add-Type -AssemblyName System.Data
           $b = [System.Data.SqlClient.SqlConnectionStringBuilder]::new()
