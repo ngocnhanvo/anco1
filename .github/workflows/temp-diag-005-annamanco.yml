@@ -6,7 +6,6 @@ on:
       - fix-005-annamanco-local-20261205
     paths:
       - '.github/workflows/temp-diag-005-annamanco.yml'
-      - 'scripts/sql/diag_005_annamanco_vattu.sql'
 
 permissions:
   contents: read
@@ -14,26 +13,83 @@ permissions:
 jobs:
   diagnose:
     runs-on: windows-latest
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
-      - name: Checkout diagnostic branch
-        uses: actions/checkout@v4
-      - name: Read affected LSX rows
-        shell: powershell
+      - name: Read affected LSX rows without checkout
+        shell: pwsh
         env:
           ANCO1_SQL_SERVER: ${{ secrets.ANCO1_SQL_SERVER }}
           ANCO1_SQL_DATABASE: ${{ secrets.ANCO1_SQL_DATABASE }}
           ANCO1_SQL_USER: ${{ secrets.ANCO1_SQL_USER }}
           ANCO1_SQL_PASSWORD: ${{ secrets.ANCO1_SQL_PASSWORD }}
-        run: >
-          powershell -NoProfile -ExecutionPolicy Bypass
-          -File .\scripts\anco1_sql_readonly.ps1
-          -QueryFile .\scripts\sql\diag_005_annamanco_vattu.sql
-          -OutputDirectory .\sql-results
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $query = @"
+          WITH target_product AS (
+              SELECT md_sanpham_id, ma_sanpham, mota_tiengviet
+              FROM md_sanpham
+              WHERE ma_sanpham = '74-11003-03'
+          ),
+          target_tosx AS (
+              SELECT DISTINCT md_lenhsanxuat_tosx_id
+              FROM md_lenhsanxuat_tosx_cdh
+              WHERE lsxCT = 'LSX/00729/26'
+          )
+          SELECT
+              'VATTU' AS record_type,
+              vt.md_lenhsanxuat_tosx_vattu_id AS record_id,
+              p.ma_sanpham,
+              p.mota_tiengviet,
+              vt.sp1, vt.sp2, vt.sp3,
+              vt.soluong AS qty_need,
+              vt.sl_hanngach AS qty_received,
+              vt.sl_giamhanngach AS qty_reduced,
+              vt.md_lenhsanxuat_tosx_id AS ref_1,
+              CAST('' AS varchar(100)) AS ref_2,
+              CAST(ISNULL(vt.vattu,0) AS varchar(10)) AS flag_1,
+              CAST(ISNULL(vt.bantp,0) AS varchar(10)) AS flag_2
+          FROM md_lenhsanxuat_tosx_vattu vt
+          JOIN target_product p ON p.md_sanpham_id = vt.md_sanpham_id
+          WHERE vt.md_lenhsanxuat_tosx_id IN (SELECT md_lenhsanxuat_tosx_id FROM target_tosx)
+          UNION ALL
+          SELECT
+              'XUAT', d.md_xuatkhonb_cdh_id, p.ma_sanpham, p.mota_tiengviet,
+              '', '', '',
+              d.tong_sl_xuat, d.sl_thucxuat, d.sl_daxuat,
+              x.sochungtu, ISNULL(d.lsx_to,''),
+              x.trangthai, CAST(ISNULL(x.bosung,0) AS varchar(10))
+          FROM md_xuatkhonb x
+          JOIN md_xuatkhonb_cdh d ON d.md_xuatkhonb_id = x.md_xuatkhonb_id
+          JOIN target_product p ON p.md_sanpham_id = d.md_sanpham_id
+          WHERE x.chungtu_lenhsx = 'LSX/00729/26'
+          "@
+          Add-Type -AssemblyName System.Data
+          $b = [System.Data.SqlClient.SqlConnectionStringBuilder]::new()
+          $b['Data Source']=$env:ANCO1_SQL_SERVER
+          $b['Initial Catalog']=$env:ANCO1_SQL_DATABASE
+          $b['User ID']=$env:ANCO1_SQL_USER
+          $b['Password']=$env:ANCO1_SQL_PASSWORD
+          $b['Encrypt']=$true
+          $b['TrustServerCertificate']=$true
+          $b['Connect Timeout']=15
+          $b['Application Name']='Anco1-005-Diagnostic'
+          $cn=[System.Data.SqlClient.SqlConnection]::new($b.ConnectionString)
+          try {
+            $cn.Open()
+            $cmd=$cn.CreateCommand()
+            $cmd.CommandText=$query
+            $cmd.CommandTimeout=30
+            $r=$cmd.ExecuteReader()
+            $t=[System.Data.DataTable]::new()
+            $t.Load($r)
+            $t | Export-Csv -NoTypeInformation -Encoding UTF8 -Path result.csv
+            Write-Host "Rows=$($t.Rows.Count)"
+          } finally { $cn.Dispose() }
+
       - name: Upload diagnostic result
         uses: actions/upload-artifact@v4
         with:
           name: diag-005-annamanco
-          path: sql-results/result.csv
+          path: result.csv
           if-no-files-found: error
           retention-days: 1
