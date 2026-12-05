@@ -5,6 +5,7 @@ on:
     branches: [ master ]
     paths:
       - '.github/workflows/anco1-annamanco-repair-once.yml'
+      - 'scripts/anco1_annamanco_005_guarded_repair.ps1'
 
 permissions:
   contents: read
