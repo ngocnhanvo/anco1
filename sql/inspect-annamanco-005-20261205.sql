@@ -1,21 +1,26 @@
 SELECT
     DB_NAME() AS database_name,
     (
-        SELECT d.*
+        SELECT
+            d.c_donmuahang_id,
+            d.md_trangthai_id,
+            d.sochungtu,
+            d.so_donmuahang,
+            d.phieunhapkho,
+            d.donhang_thamchieu,
+            d.sctdathang,
+            d.sctkehoach,
+            d.bosung,
+            d.ngaydonhang,
+            d.ngayxacnhan,
+            d.ngayhieuluc,
+            d.ngayketthuc,
+            d.ngaycapnhat,
+            d.hoatdong
         FROM c_donmuahang d
         WHERE d.c_donmuahang_id = N'851a8741b9ee4e9ab7c686c8046c64b8'
         FOR JSON PATH
     ) AS donmuahang_json,
-    (
-        SELECT t.*
-        FROM md_trangthai t
-        WHERE t.md_trangthai_id = (
-            SELECT d.md_trangthai_id
-            FROM c_donmuahang d
-            WHERE d.c_donmuahang_id = N'851a8741b9ee4e9ab7c686c8046c64b8'
-        )
-        FOR JSON PATH
-    ) AS trangthai_json,
     (
         SELECT
             cd.c_donmuahang_cdmh_id,
