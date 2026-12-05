@@ -54,9 +54,18 @@ jobs:
                   CAST(ISNULL(v.sl_hanngach,0) AS decimal(18,5)) AS sx_da_nhan,
                   CAST(ISNULL(v.sl_giamhanngach,0) AS decimal(18,5)) AS sl_giam
               FROM EffectiveDetails e
-              CROSS APPLY STRING_SPLIT(e.lsx_to, ',') s
+              CROSS APPLY
+              (
+                  SELECT CAST(
+                      '<r><i>' +
+                      REPLACE(ISNULL(e.lsx_to,''), ',', '</i><i>') +
+                      '</i></r>' AS xml
+                  ) AS ids_xml
+              ) q
+              CROSS APPLY q.ids_xml.nodes('/r/i') n(i)
               JOIN md_lenhsanxuat_tosx_vattu v
-                ON v.md_lenhsanxuat_tosx_vattu_id = LTRIM(RTRIM(s.value))
+                ON v.md_lenhsanxuat_tosx_vattu_id =
+                   LTRIM(RTRIM(n.i.value('.', 'varchar(64)')))
           ),
           NeedAgg AS
           (
