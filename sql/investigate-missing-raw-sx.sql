@@ -52,9 +52,9 @@ vattu AS (
     JOIN md_sanpham p ON p.md_sanpham_id=v.md_sanpham_id
     WHERE v.sp1 IN ('74-11003-03-07','74-11003-03-08')
 ),
-backup AS (
+bk AS (
     SELECT
-      'BACKUP' AS row_type,
+      'BK' AS row_type,
       p.ma_sanpham AS item,
       CAST(b.soluong AS decimal(18,4)) AS n1,
       CAST(NULL AS decimal(18,4)) AS n2,
@@ -119,7 +119,7 @@ move4 AS (
 )
 SELECT row_type,item,n1,n2,n3,n4,n5,n6,n7,n8,s1,s2,s3,s4 FROM cdh
 UNION ALL SELECT row_type,item,n1,n2,n3,n4,n5,n6,n7,n8,s1,s2,s3,s4 FROM vattu
-UNION ALL SELECT row_type,item,n1,n2,n3,n4,n5,n6,n7,n8,s1,s2,s3,s4 FROM backup
+UNION ALL SELECT row_type,item,n1,n2,n3,n4,n5,n6,n7,n8,s1,s2,s3,s4 FROM bk
 UNION ALL SELECT row_type,item,n1,n2,n3,n4,n5,n6,n7,n8,s1,s2,s3,s4 FROM dkl
 UNION ALL SELECT row_type,item,n1,n2,n3,n4,n5,n6,n7,n8,s1,s2,s3,s4 FROM move4
 ORDER BY row_type,item,s1
