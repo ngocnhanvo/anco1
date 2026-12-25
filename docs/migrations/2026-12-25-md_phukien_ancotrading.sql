@@ -36,7 +36,7 @@ BEGIN TRY
     BEGIN TRANSACTION;
     IF OBJECT_ID(N'dbo.md_phukien_ancotrading', N'U') IS NULL
     BEGIN
-        IF HAS_PERMS_BY_NAME(DB_NAME(), N'DATABASE', N'CREATE TABLE') <> 1
+        IF HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE TABLE') <> 1
            OR HAS_PERMS_BY_NAME(N'dbo', N'SCHEMA', N'ALTER') <> 1
             THROW 51002, 'Authorized CREATE TABLE and ALTER dbo permission required.', 1;
         CREATE TABLE dbo.md_phukien_ancotrading (
