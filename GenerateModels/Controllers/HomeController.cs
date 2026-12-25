@@ -62,27 +62,6 @@ namespace GenerateModels.Controllers
             return Json(result);
         }
 
-        [HttpPost]
-        public JsonResult WriteObject001(JsonLoadColumn model)
-        {
-            string msg = "";
-            int status = 0;
-            try
-            {
-                update.WriteOneObject(model.Table);
-                status = 1;
-                msg = "Update model for 1 table successfully";
-            }
-            catch (Exception ex)
-            {
-                status = 0;
-                msg = ex.Message;
-            }
-
-            var result = new { status = status, msg = msg };
-            return Json(result);
-        }
-
         public class JsonLoadColumn
         {
             public string Table { get; set; }
