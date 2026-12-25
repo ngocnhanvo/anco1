@@ -16,6 +16,18 @@ public class JQGridMD_00_PhieuYeuCauCapNhatHHModify : IHttpHandler, System.Web.S
     public string oper = "vnn";
     public void ProcessRequest(HttpContext context)
     {
+        // Read-only test readiness: confirms this handler and the guarded App_Code have compiled.
+        // It exposes no credentials, records or configuration and never enters the activation case.
+        if (context.Request.HttpMethod == "GET" && context.Request.QueryString["oper"] == "__ancoGuardReady" &&
+            (context.Request.Url.Host == "local80.webnvn.com" || context.Request.Url.Host == "localhost" || context.Request.Url.Host == "127.0.0.1") &&
+            string.Equals(context.Request.ApplicationPath.TrimEnd('/'), "/anco1", StringComparison.OrdinalIgnoreCase))
+        {
+            context.Response.ContentType = "application/json";
+            context.Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            bool ready = typeof(vnnhan00000.API_SyncData_Execute).GetProperty("StrictGuard") != null;
+            context.Response.Write(Newtonsoft.Json.JsonConvert.SerializeObject(new { ok = ready, guard = "anco1-test-20261225-v1" }));
+            return;
+        }
         if (Security.id_taikhoan(context) != "")
         {
             oper = context.Request.QueryString["oper"] == null ? context.Request.Form["oper"] : context.Request.QueryString["oper"];
