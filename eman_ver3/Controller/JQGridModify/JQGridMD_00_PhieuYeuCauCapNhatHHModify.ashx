@@ -975,6 +975,7 @@ public class JQGridMD_00_PhieuYeuCauCapNhatHHModify : IHttpHandler, System.Web.S
             };
             ActivationGuardWrite(context, new { kind = "progress", phase, done = 0, total = logs.Count, message = "Bắt đầu đọc log; chưa ghi DB.", runId }, true);
             var updated = exec.MapData(context, db);
+            audit("MAP_RESULT processed=" + exec.GuardProcessed + "; legacy_missing_product_skips=" + exec.GuardSkippedMissingProducts);
             if (!updated || exec.GuardProcessed != logs.Count)
                 throw new InvalidOperationException("Chưa xử lý đầy đủ log.");
             exec.GuardCheckpoint(context);
