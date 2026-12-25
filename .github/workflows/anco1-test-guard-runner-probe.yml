@@ -1,0 +1,27 @@
+name: ANCO1 test guard - runner probe
+on:
+  push:
+    branches:
+      - test/anco1-activation-guard-20261225
+    paths:
+      - '.github/workflows/anco1-test-guard-runner-probe.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 3
+    steps:
+      - name: Verify local ANCO1 test app (read only)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module WebAdministration
+          $apps = @(Get-WebApplication | Where-Object { $_.Path -eq '/anco1' })
+          if ($apps.Count -ne 1) { throw "Expected exactly one /anco1 IIS application; found $($apps.Count)." }
+          $root = [Environment]::ExpandEnvironmentVariables($apps[0].PhysicalPath)
+          $files = @('App_Code/vnnhan00000/API_SyncData_Execute.cs','Controller/JQGridModify/JQGridMD_00_PhieuYeuCauCapNhatHHModify.ashx','js/Module_script/MD_00_PhieuYeuCauCapNhatHH.js')
+          foreach ($file in $files) {
+            if (-not (Test-Path -LiteralPath (Join-Path $root $file) -PathType Leaf)) { throw "Missing expected test source file: $file" }
+          }
+          Write-Host 'PASS: Windows runner has a single local /anco1 app and all three target files. No writes performed.'
