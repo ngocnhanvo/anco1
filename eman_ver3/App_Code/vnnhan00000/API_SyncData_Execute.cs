@@ -111,6 +111,7 @@ namespace vnnhan00000
         public bool StrictGuard { get; set; }
         public Action<int, int, string> GuardProgress { get; set; }
         public int GuardProcessed { get; private set; }
+        public int GuardSkippedMissingProducts { get; private set; }
         private readonly System.Diagnostics.Stopwatch guardClock = System.Diagnostics.Stopwatch.StartNew();
         private string guardLog = "";
 
@@ -219,6 +220,7 @@ namespace vnnhan00000
                 logs = db.md_phieuthongtinsanpham_log_ancotrading.Where(s => s.md_phieuthongtinsanpham_id == md_phieuthongtinsanpham_id).OrderBy(s => s.ngaytao).ToList();
 
             GuardProcessed = 0;
+            GuardSkippedMissingProducts = 0;
             var spsLocal = new List<md_sanpham>();
             Dictionary<string, GuardedDetailWindow.Slot> prefetched = null;
             // Capture request data on the request thread; workers receive only scalar snapshots.
@@ -385,6 +387,14 @@ namespace vnnhan00000
                     var sourceIdValue = sourceProp?.GetValue(entity);
                     if (string.IsNullOrWhiteSpace(sourceIdValue))
                     {
+                        // Original ANCO1 product edit semantics: do not create a product for an unknown local code.
+                        // A missing non-product key remains an error; account for the expected skip explicitly.
+                        if (StrictGuard && laTableSP && log.hanhdong == "edit")
+                        {
+                            GuardSkippedMissingProducts++;
+                            GuardProcessed++;
+                            continue;
+                        }
                         GuardFail("Khóa nguồn rỗng.");
                         continue;
                     }
