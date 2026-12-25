@@ -15,6 +15,86 @@ using System.Web;
 /// </summary>
 namespace vnnhan00000
 {
+    // Bounded, read-only prefetch used only by the guarded ANCO1 test activation.
+    // BEGIN ANCO_GUARD_DETAIL_WINDOW
+    public static class GuardedDetailWindow
+    {
+        public const int WindowSize = 8;
+        public const int MaxParallel = 4;
+        // Bound concurrent source requests across concurrent guarded activations.
+        private static readonly System.Threading.SemaphoreSlim Gate = new System.Threading.SemaphoreSlim(MaxParallel, MaxParallel);
+
+        public sealed class Slot
+        {
+            public string Body { get; set; }
+            public Exception Error { get; set; }
+        }
+
+        public static Dictionary<string, Slot> Fetch(IList<string> ids, Func<string, int, string> read)
+        {
+            if (ids == null || read == null) throw new ArgumentNullException();
+            if (ids.Count > WindowSize) throw new ArgumentOutOfRangeException("ids");
+            if (ids.Any(string.IsNullOrWhiteSpace) || ids.Distinct(StringComparer.Ordinal).Count() != ids.Count)
+                throw new ArgumentException("Invalid or duplicate log ID.");
+            var slots = new Slot[ids.Count];
+            int lanes = Math.Min(MaxParallel, ids.Count);
+            System.Threading.Tasks.Parallel.For(0, lanes,
+                new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = MaxParallel }, lane =>
+                {
+                    for (int i = lane; i < ids.Count; i += lanes)
+                    {
+                        bool entered = false;
+                        try
+                        {
+                            entered = Gate.Wait(15000);
+                            if (!entered) throw new TimeoutException("API prefetch slot unavailable.");
+                            slots[i] = new Slot { Body = read(ids[i], lane) };
+                        }
+                        catch (Exception ex)
+                        {
+                            // Retain each failure at its own ID; the caller consumes in original order.
+                            slots[i] = new Slot { Error = ex };
+                        }
+                        finally
+                        {
+                            if (entered) Gate.Release();
+                        }
+                    }
+                });
+            var result = new Dictionary<string, Slot>(StringComparer.Ordinal);
+            for (int i = 0; i < ids.Count; i++) result.Add(ids[i], slots[i]);
+            return result;
+        }
+
+        public static string FetchBody(string link, string formData, string cookieName,
+            string cookieValue, string cookiePath, string cookieHost, int lane)
+        {
+            // Identical single-log API and cookie-domain policy; each read is independent.
+            var request = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(link);
+            request.ContentType = "application/x-www-form-urlencoded";
+            request.Method = "POST";
+            request.Timeout = 15000;
+            request.ReadWriteTimeout = 15000;
+            request.CookieContainer = new System.Net.CookieContainer();
+            // Separate connection groups let four bounded lanes reuse their own connections
+            // without changing the process-wide ServicePointManager connection limit.
+            if (lane >= 0) request.ConnectionGroupName = "ANCO1-Guard-Prefetch-" + lane;
+            if (cookieName != null)
+                request.CookieContainer.Add(new System.Net.Cookie(cookieName, cookieValue, cookiePath, cookieHost));
+            var bytes = System.Text.Encoding.UTF8.GetBytes(formData);
+            request.ContentLength = bytes.Length;
+            using (var watchdog = new System.Threading.Timer(_ => request.Abort(), null, 15000, System.Threading.Timeout.Infinite))
+            {
+                using (var stream = request.GetRequestStream())
+                    stream.Write(bytes, 0, bytes.Length);
+                using (var response = request.GetResponse())
+                using (var reader = new System.IO.StreamReader(response.GetResponseStream()))
+                    return reader.ReadToEnd();
+            }
+        }
+    }
+    // END ANCO_GUARD_DETAIL_WINDOW
+
     public class API_SyncData_Execute
     {
         public List<md_phieuthongtinsanpham_log_ancotrading> logs { get; set; }
@@ -51,27 +131,11 @@ namespace vnnhan00000
 
         private string GetGuardedModule(string link, string formData, HttpContext context)
         {
-            // Same endpoint and cookie policy as VNN_VariablePublic.GetModule.
-            var request = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(link);
-            request.ContentType = "application/x-www-form-urlencoded";
-            request.Method = "POST";
-            request.Timeout = 15000;
-            request.ReadWriteTimeout = 15000;
-            request.CookieContainer = new System.Net.CookieContainer();
             var authCookie = context.Request.Cookies[System.Web.Security.FormsAuthentication.FormsCookieName];
-            if (authCookie != null)
-                request.CookieContainer.Add(new System.Net.Cookie(authCookie.Name, authCookie.Value, authCookie.Path, context.Request.Url.Host));
-            var bytes = System.Text.Encoding.UTF8.GetBytes(formData);
-            request.ContentLength = bytes.Length;
-            // Timeout and ReadWriteTimeout alone do not bound a slowly streaming response.
-            using (var watchdog = new System.Threading.Timer(_ => request.Abort(), null, 15000, System.Threading.Timeout.Infinite))
-            {
-                using (var stream = request.GetRequestStream())
-                    stream.Write(bytes, 0, bytes.Length);
-                using (var response = request.GetResponse())
-                using (var reader = new System.IO.StreamReader(response.GetResponseStream()))
-                    return reader.ReadToEnd();
-            }
+            return GuardedDetailWindow.FetchBody(link, formData,
+                authCookie == null ? null : authCookie.Name,
+                authCookie == null ? null : authCookie.Value,
+                authCookie == null ? null : authCookie.Path, context.Request.Url.Host, -1);
         }
 
         private class resultDetail
@@ -79,6 +143,28 @@ namespace vnnhan00000
             public bool? ok { get; set; }
             public dynamic result { get; set; }
             public string msg { get; set; }
+        }
+
+        private static dynamic DecodeDetailLog(string msg)
+        {
+            var json = JsonConvert.DeserializeObject<resultDetail>(msg);
+            if (json.ok.GetValueOrDefault(false))
+                return json.result[0];
+            return null;
+        }
+
+        private dynamic GetPrefetchedDetailLog(string id, Dictionary<string, GuardedDetailWindow.Slot> prefetched)
+        {
+            try
+            {
+                var slot = prefetched[id];
+                if (slot.Error != null) throw slot.Error;
+                return DecodeDetailLog(slot.Body);
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException("Không lấy được log " + id + " (" + ex.GetType().Name + ").", ex);
+            }
         }
 
         public dynamic getDetailLog(string id, HttpContext context)
@@ -93,13 +179,7 @@ namespace vnnhan00000
                 GuardCheckpoint(context);
                 msg = StrictGuard ? GetGuardedModule(link, "oper=logs_detail&logid=" + HttpUtility.UrlEncode(id), context)
                     : VNN_VariablePublic.GetModule(link, formData, context);
-                var json = JsonConvert.DeserializeObject<resultDetail>(msg);
-                if (json.ok.GetValueOrDefault(false))
-                {
-                    return json.result[0];
-                }
-                else
-                    return null;
+                return DecodeDetailLog(msg);
             }
             catch (Exception ex)
             {
@@ -116,11 +196,38 @@ namespace vnnhan00000
 
             GuardProcessed = 0;
             var spsLocal = new List<md_sanpham>();
-            foreach (var log in logs)
+            Dictionary<string, GuardedDetailWindow.Slot> prefetched = null;
+            // Capture request data on the request thread; workers receive only scalar snapshots.
+            string guardedLink = null, cookieName = null, cookieValue = null, cookiePath = null, cookieHost = null;
+            if (StrictGuard)
             {
+                guardedLink = $"{Helper.urlSync_ANCO}/Controllers/API_Data.ashx";
+                var authCookie = context.Request.Cookies[System.Web.Security.FormsAuthentication.FormsCookieName];
+                if (authCookie != null)
+                {
+                    cookieName = authCookie.Name;
+                    cookieValue = authCookie.Value;
+                    cookiePath = authCookie.Path;
+                }
+                cookieHost = context.Request.Url.Host;
+            }
+            for (int logIndex = 0; logIndex < logs.Count; logIndex++)
+            {
+                var log = logs[logIndex];
                 if (StrictGuard)
                 {
                     GuardCheckpoint(context);
+                    if (logIndex % GuardedDetailWindow.WindowSize == 0)
+                    {
+                        var ids = logs.Skip(logIndex).Take(GuardedDetailWindow.WindowSize)
+                            .Where(x => x.hanhdong != "del").Select(x => x.ad_log_id).ToList();
+                        if (GuardProgress != null && ids.Count > 0)
+                            GuardProgress(GuardProcessed, logs.Count, "Đang lấy dữ liệu API theo lô.");
+                        prefetched = GuardedDetailWindow.Fetch(ids, (id, lane) =>
+                            GuardedDetailWindow.FetchBody(guardedLink, "oper=logs_detail&logid=" + HttpUtility.UrlEncode(id),
+                                cookieName, cookieValue, cookiePath, cookieHost, lane));
+                        GuardCheckpoint(context);
+                    }
                     guardLog = log.ad_log_id;
                     if (GuardProgress != null) GuardProgress(GuardProcessed, logs.Count, "Đang đọc và ánh xạ log " + guardLog);
                     if (log.hanhdong != "add" && log.hanhdong != "edit" && log.hanhdong != "del") GuardFail("Hành động không hỗ trợ.");
@@ -144,7 +251,8 @@ namespace vnnhan00000
                 // Nếu là xóa thì không cần gọi hàm lấy chi tiết (vì đằng nào cũng null)
                 if (log.hanhdong != "del")
                 {
-                    rs = getDetailLog(log.ad_log_id, context);
+                    rs = StrictGuard ? GetPrefetchedDetailLog(log.ad_log_id, prefetched)
+                        : getDetailLog(log.ad_log_id, context);
                     // Chỉ continue nếu không phải lệnh xóa mà lại không lấy được dữ liệu
                     if (rs == null)
                     {
