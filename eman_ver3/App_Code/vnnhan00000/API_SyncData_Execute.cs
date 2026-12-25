@@ -167,6 +167,30 @@ namespace vnnhan00000
             }
         }
 
+        // Preflight uses the very same bounded transport as MapData; no DB writes.
+        public long GuardedMeasureWindow(IList<string> ids, HttpContext context)
+        {
+            if (!StrictGuard) throw new InvalidOperationException("Cần chế độ kiểm tra an toàn.");
+            GuardCheckpoint(context);
+            string link = $"{Helper.urlSync_ANCO}/Controllers/API_Data.ashx";
+            var cookie = context.Request.Cookies[System.Web.Security.FormsAuthentication.FormsCookieName];
+            string name = cookie == null ? null : cookie.Name;
+            string value = cookie == null ? null : cookie.Value;
+            string path = cookie == null ? null : cookie.Path;
+            string host = context.Request.Url.Host;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var slots = GuardedDetailWindow.Fetch(ids, (id, lane) =>
+                GuardedDetailWindow.FetchBody(link, "oper=logs_detail&logid=" + HttpUtility.UrlEncode(id),
+                    name, value, path, host, lane));
+            foreach (var id in ids)
+            {
+                var detail = GetPrefetchedDetailLog(id, slots);
+                if (!(detail is Newtonsoft.Json.Linq.JObject)) throw new InvalidOperationException("API không trả dữ liệu hợp lệ cho log " + id);
+            }
+            GuardCheckpoint(context);
+            return clock.ElapsedMilliseconds;
+        }
+
         public dynamic getDetailLog(string id, HttpContext context)
         {
             string msg = "";
