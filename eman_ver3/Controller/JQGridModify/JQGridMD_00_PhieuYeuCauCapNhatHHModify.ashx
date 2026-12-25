@@ -974,7 +974,24 @@ public class JQGridMD_00_PhieuYeuCauCapNhatHHModify : IHttpHandler, System.Web.S
                 }
             };
             ActivationGuardWrite(context, new { kind = "progress", phase, done = 0, total = logs.Count, message = "Bắt đầu đọc log; chưa ghi DB.", runId }, true);
-            var updated = exec.MapData(context, db);
+            // EF6 Entry/Attach/Local may call DetectChanges per row and property.
+            // MapData explicitly sets entity states and IsModified; preserve those choices.
+            bool updated;
+            bool previousAutoDetect = db.Configuration.AutoDetectChangesEnabled;
+            try
+            {
+                db.Configuration.AutoDetectChangesEnabled = false;
+                updated = exec.MapData(context, db);
+            }
+            finally
+            {
+                db.Configuration.AutoDetectChangesEnabled = previousAutoDetect;
+            }
+            // Perform the normal full detect once before the existing transaction.
+            db.ChangeTracker.DetectChanges();
+            var tracked = db.ChangeTracker.Entries().GroupBy(e => e.State)
+                .Select(g => g.Key.ToString() + "=" + g.Count()).ToArray();
+            audit("MAP_TRACKED " + string.Join(";", tracked) + "; map_ms=" + clock.ElapsedMilliseconds);
             audit("MAP_RESULT processed=" + exec.GuardProcessed + "; legacy_missing_product_skips=" + exec.GuardSkippedMissingProducts);
             if (!updated || exec.GuardProcessed != logs.Count)
                 throw new InvalidOperationException("Chưa xử lý đầy đủ log.");
