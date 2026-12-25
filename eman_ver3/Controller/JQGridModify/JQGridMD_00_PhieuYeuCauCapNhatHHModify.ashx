@@ -920,24 +920,35 @@ public class JQGridMD_00_PhieuYeuCauCapNhatHHModify : IHttpHandler, System.Web.S
                 context.Session.Remove(ActivationGuardSession);
                 phase = "sample-api";
                 var samples = logs.Where(s => s.hanhdong != "del").ToList();
-                var positions = new[] { 0, samples.Count / 2, samples.Count - 1 }.Where(i => i >= 0 && i < samples.Count).Distinct();
+                int width = vnnhan00000.GuardedDetailWindow.WindowSize;
+                int last = Math.Max(0, samples.Count - width);
+                var positions = new[] { 0, last / 3, last * 2 / 3, last }.Distinct();
                 var times = new List<long>();
+                var warmRates = new List<double>();
+                int sampleCount = 0;
+                long coldMs = 0;
                 foreach (int i in positions)
                 {
-                    var item = samples[i];
-                    var sw = System.Diagnostics.Stopwatch.StartNew();
-                    var detail = exec.getDetailLog(item.ad_log_id, context);
-                    if (!(detail is Newtonsoft.Json.Linq.JObject))
-                        throw new InvalidOperationException("API không trả dữ liệu hợp lệ cho log " + item.ad_log_id);
-                    times.Add(sw.ElapsedMilliseconds);
+                    var ids = samples.Skip(i).Take(width).Select(x => x.ad_log_id).ToList();
+                    if (ids.Count == 0) continue;
+                    long elapsed = exec.GuardedMeasureWindow(ids, context);
+                    times.Add(elapsed);
+                    sampleCount += ids.Count;
+                    if (i == 0) coldMs = elapsed;
+                    else warmRates.Add((double)elapsed / ids.Count);
+                    audit("SAMPLE_WINDOW start=" + i + " count=" + ids.Count + " ms=" + elapsed);
                 }
-                long estimatedApiMs = times.Count == 0 ? 0L : (long)(times.Average() * samples.Count);
-                if (estimatedApiMs >= 1800000L)
-                    throw new InvalidOperationException("Ước tính riêng API vượt 30 phút (" + estimatedApiMs / 60000 + " phút). Không cho Hiệu Lực; cần tối ưu hoặc chia lô.");
+                // Account for cold startup separately, use the slowest subsequent real window,
+                // add 20% margin plus reserve at least five minutes for mapping and SQL.
+                long estimatedApiMs = samples.Count <= width ? coldMs : coldMs +
+                    (long)Math.Ceiling(warmRates.Max() * (samples.Count - width) * 1.20);
+                audit("SAMPLE_PROJECTION api_ms=" + estimatedApiMs + " reserve_ms=300000");
+                if (estimatedApiMs >= 1500000L)
+                    throw new InvalidOperationException("Ước tính API theo lô và dự phòng xử lý vượt 30 phút (" + ((estimatedApiMs + 300000L) / 60000) + " phút). Không cho Hiệu Lực; cần tối ưu hoặc chia lô.");
                 string token = Guid.NewGuid().ToString("N");
                 context.Session[ActivationGuardSession] = new[] { id, fingerprint, token, DateTime.UtcNow.AddMinutes(10).Ticks.ToString() };
-                audit("PREFLIGHT_OK total=" + logs.Count + " samples=" + times.Count);
-                ActivationGuardWrite(context, new { ok = true, token, total = logs.Count, sampleCount = times.Count, maxApiMs = times.Count == 0 ? 0L : times.Max(), estimatedApiMs, runId }, false);
+                audit("PREFLIGHT_OK total=" + logs.Count + " samples=" + sampleCount);
+                ActivationGuardWrite(context, new { ok = true, token, total = logs.Count, sampleCount = sampleCount, maxApiMs = times.Count == 0 ? 0L : times.Max(), estimatedApiMs, runId }, false);
                 return;
             }
 
