@@ -27,6 +27,53 @@ namespace vnnhan00000
             chophepcapnhatDB = cplc;
         }
 
+        // Enabled only by the test activation handler; legacy consumers are unchanged.
+        public bool StrictGuard { get; set; }
+        public Action<int, int, string> GuardProgress { get; set; }
+        public int GuardProcessed { get; private set; }
+        private readonly System.Diagnostics.Stopwatch guardClock = System.Diagnostics.Stopwatch.StartNew();
+        private string guardLog = "";
+
+        public void GuardCheckpoint(HttpContext context)
+        {
+            if (!StrictGuard) return;
+            if (guardClock.Elapsed.TotalMinutes >= 30)
+                throw new TimeoutException("Quá 30 phút xử lý trước khi commit.");
+            if (!context.Response.IsClientConnected)
+                throw new InvalidOperationException("Trình duyệt đã mất kết nối; dừng trước commit.");
+        }
+
+        private void GuardFail(string reason)
+        {
+            if (StrictGuard)
+                throw new InvalidOperationException("Log " + guardLog + ": " + reason);
+        }
+
+        private string GetGuardedModule(string link, string formData, HttpContext context)
+        {
+            // Same endpoint and cookie policy as VNN_VariablePublic.GetModule.
+            var request = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(link);
+            request.ContentType = "application/x-www-form-urlencoded";
+            request.Method = "POST";
+            request.Timeout = 15000;
+            request.ReadWriteTimeout = 15000;
+            request.CookieContainer = new System.Net.CookieContainer();
+            var authCookie = context.Request.Cookies[System.Web.Security.FormsAuthentication.FormsCookieName];
+            if (authCookie != null)
+                request.CookieContainer.Add(new System.Net.Cookie(authCookie.Name, authCookie.Value, authCookie.Path, context.Request.Url.Host));
+            var bytes = System.Text.Encoding.UTF8.GetBytes(formData);
+            request.ContentLength = bytes.Length;
+            // Timeout and ReadWriteTimeout alone do not bound a slowly streaming response.
+            using (var watchdog = new System.Threading.Timer(_ => request.Abort(), null, 15000, System.Threading.Timeout.Infinite))
+            {
+                using (var stream = request.GetRequestStream())
+                    stream.Write(bytes, 0, bytes.Length);
+                using (var response = request.GetResponse())
+                using (var reader = new System.IO.StreamReader(response.GetResponseStream()))
+                    return reader.ReadToEnd();
+            }
+        }
+
         private class resultDetail
         {
             public bool? ok { get; set; }
@@ -43,7 +90,9 @@ namespace vnnhan00000
                 formData += $"oper=logs_detail";
                 formData += $"&logid={id}";
                 string link = $"{Helper.urlSync_ANCO}/Controllers/API_Data.ashx";
-                msg = VNN_VariablePublic.GetModule(link, formData, context);
+                GuardCheckpoint(context);
+                msg = StrictGuard ? GetGuardedModule(link, "oper=logs_detail&logid=" + HttpUtility.UrlEncode(id), context)
+                    : VNN_VariablePublic.GetModule(link, formData, context);
                 var json = JsonConvert.DeserializeObject<resultDetail>(msg);
                 if (json.ok.GetValueOrDefault(false))
                 {
@@ -52,8 +101,10 @@ namespace vnnhan00000
                 else
                     return null;
             }
-            catch
+            catch (Exception ex)
             {
+                if (StrictGuard)
+                    throw new InvalidOperationException("Không lấy được log " + id + " (" + ex.GetType().Name + ").", ex);
                 return null;
             }
         }
@@ -63,9 +114,17 @@ namespace vnnhan00000
             if (logs == null)
                 logs = db.md_phieuthongtinsanpham_log_ancotrading.Where(s => s.md_phieuthongtinsanpham_id == md_phieuthongtinsanpham_id).OrderBy(s => s.ngaytao).ToList();
 
+            GuardProcessed = 0;
             var spsLocal = new List<md_sanpham>();
             foreach (var log in logs)
             {
+                if (StrictGuard)
+                {
+                    GuardCheckpoint(context);
+                    guardLog = log.ad_log_id;
+                    if (GuardProgress != null) GuardProgress(GuardProcessed, logs.Count, "Đang đọc và ánh xạ log " + guardLog);
+                    if (log.hanhdong != "add" && log.hanhdong != "edit" && log.hanhdong != "del") GuardFail("Hành động không hỗ trợ.");
+                }
                 var laTableSP = log.table == typeof(md_sanpham).Name;
                 var laDongGoiSP = log.table == typeof(md_donggoisanpham_ancotrading).Name.Replace("_ancotrading", "");
                 var laGiaSP = log.table == typeof(md_giasanpham).Name;
@@ -75,7 +134,11 @@ namespace vnnhan00000
                    .Where(p => p.PropertyType.IsGenericType && p.PropertyType.GetGenericTypeDefinition() == typeof(DbSet<>))
                    .Select(p => p.PropertyType.GetGenericArguments()[0])
                    .FirstOrDefault(t => t.Name == classTB);
-                if (entityType == null) continue;
+                if (entityType == null)
+                {
+                    GuardFail("Không tìm thấy kiểu dữ liệu đích.");
+                    continue;
+                }
 
                 dynamic rs = null;
                 // Nếu là xóa thì không cần gọi hàm lấy chi tiết (vì đằng nào cũng null)
@@ -83,7 +146,12 @@ namespace vnnhan00000
                 {
                     rs = getDetailLog(log.ad_log_id, context);
                     // Chỉ continue nếu không phải lệnh xóa mà lại không lấy được dữ liệu
-                    if (rs == null) continue;
+                    if (rs == null)
+                    {
+                        GuardFail("API không trả về dữ liệu.");
+                        continue;
+                    }
+                    if (StrictGuard && !(rs is Newtonsoft.Json.Linq.JObject)) GuardFail("Dữ liệu API không phải đối tượng hợp lệ.");
 
                     string masp = rs.ma_sanpham;
                     string tendvt = rs.ten_dvt_tv;
@@ -92,6 +160,8 @@ namespace vnnhan00000
                     {
                         rs.md_sanpham_id = db.md_sanpham.Where(s => s.ma_sanpham == masp).Select(s => s.md_sanpham_id).FirstOrDefault();
                         rs.md_donvitinhsanpham_id = db.md_donvitinhsanpham.Where(s => s.md_donvitinhsanpham_ancotrading_id == dvtid).Select(s => s.md_donvitinhsanpham_id).FirstOrDefault();
+                        if (StrictGuard && string.IsNullOrWhiteSpace(masp)) GuardFail("Thiếu mã sản phẩm.");
+                        if (StrictGuard && !string.IsNullOrWhiteSpace(dvtid) && string.IsNullOrWhiteSpace((string)rs.md_donvitinhsanpham_id)) GuardFail("Không ánh xạ được đơn vị tính.");
                         rs.md_nhomnangluc_id2 = rs.md_nhomnangluc_id;
                         var jObj = rs as Newtonsoft.Json.Linq.JObject;
                         if (jObj != null)
@@ -120,6 +190,7 @@ namespace vnnhan00000
                         string spid = db.md_sanpham.Where(s => s.ma_sanpham == masp).Select(s => s.md_sanpham_id).FirstOrDefault();
                         if (string.IsNullOrWhiteSpace(spid))
                             spid = spsLocal.Where(s => s.ma_sanpham == masp).Select(s => s.md_sanpham_id).FirstOrDefault();
+                        if (StrictGuard && string.IsNullOrWhiteSpace(spid)) GuardFail("Không ánh xạ được mã sản phẩm.");
                         rs.md_sanpham_id = spid;
                     }
                     else if (laGiaSP)
@@ -127,6 +198,7 @@ namespace vnnhan00000
                         string spid = db.md_sanpham.Where(s => s.ma_sanpham == masp).Select(s => s.md_sanpham_id).FirstOrDefault();
                         if (string.IsNullOrWhiteSpace(spid))
                             spid = spsLocal.Where(s => s.ma_sanpham == masp).Select(s => s.md_sanpham_id).FirstOrDefault();
+                        if (StrictGuard && string.IsNullOrWhiteSpace(spid)) GuardFail("Không ánh xạ được mã sản phẩm.");
                         rs.md_sanpham_id = spid;
                     }
                 }
@@ -139,6 +211,7 @@ namespace vnnhan00000
                 string primaryKeyName = $"{classTB}_id";
                 string sourceKeyName = $"{log.table}_id";
                 var prop = entityType.GetProperty(primaryKeyName);
+                if (StrictGuard && prop == null) GuardFail("Thiếu khóa chính đích.");
 
 
                 if (log.hanhdong == "add")
@@ -149,10 +222,13 @@ namespace vnnhan00000
                         string spid = rs.md_sanpham_id;
                         if (string.IsNullOrWhiteSpace(spid))
                         {
+                            string newProductCode = ((md_sanpham)entity).ma_sanpham;
+                            if (StrictGuard && spsLocal.Any(x => x.ma_sanpham == newProductCode)) GuardFail("Trùng mã sản phẩm trong các log thêm mới.");
                             spsLocal.Add(entity);
                             db.Set(entityType).Add(entity);
                             updated = true;
                         }
+                        else GuardFail("Sản phẩm thêm mới đã tồn tại; cần đối chiếu trước khi tiếp tục.");
                     }
                     else
                     {
@@ -165,6 +241,7 @@ namespace vnnhan00000
                     var sourceProp = entityType.GetProperty(sourceKeyName);
                     if (sourceProp == null)
                     {
+                        GuardFail("Thiếu khóa nguồn.");
                         continue;
                     }
 
@@ -175,7 +252,10 @@ namespace vnnhan00000
 
                     var sourceIdValue = sourceProp?.GetValue(entity);
                     if (string.IsNullOrWhiteSpace(sourceIdValue))
+                    {
+                        GuardFail("Khóa nguồn rỗng.");
                         continue;
+                    }
 
                     string sql = $"SELECT {primaryKeyName} FROM {classTB} WHERE {sourceKeyName} = @p0";
                     // Sử dụng IEnumerable (không dùng dynamic) để C# nhận diện được LINQ
@@ -196,6 +276,7 @@ namespace vnnhan00000
                             db.Set(entityType).Add(entity);
                             updated = true;
                         }
+                        else GuardFail("Không tìm thấy bản ghi đích; cần đối chiếu trước khi tiếp tục.");
                     }
                     else
                     {
@@ -211,6 +292,8 @@ namespace vnnhan00000
                                 if (localEntity != null)
                                 {
                                     // "Đuổi" thực thể cũ ra nếu trùng ID
+                                    // Legacy discarded previous tracked changes. Guard refuses ambiguous multiple mutations.
+                                    GuardFail("Nhiều log tác động cùng bản ghi đích; cần đối chiếu thứ tự và dữ liệu.");
                                     db.Entry(localEntity).State = EntityState.Detached;
                                 }
                                 // 1. Attach entity vào context nếu nó chưa được track
@@ -247,16 +330,25 @@ namespace vnnhan00000
                                 updated = true;
                                 break;
                             default:
+                                GuardFail("Hành động không hỗ trợ.");
                                 break;
                         }
                     }
                 }
+                GuardProcessed++;
+            }
+
+            if (StrictGuard)
+            {
+                GuardCheckpoint(context);
+                if (GuardProcessed != logs.Count || !updated) GuardFail("Chưa ánh xạ đủ tất cả log.");
+                if (GuardProgress != null) GuardProgress(GuardProcessed, logs.Count, "Đã ánh xạ đủ log; chưa ghi dữ liệu.");
             }
 
             if (updated)
             {
                 //db.md_phieuthongtinsanpham_log_ancotrading.RemoveRange(logs);
-                if (chophepcapnhatDB.GetValueOrDefault(false))
+                if (!StrictGuard && chophepcapnhatDB.GetValueOrDefault(false))
                     db.SaveChanges();
             }
 

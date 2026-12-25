@@ -5,6 +5,7 @@ using System.Web;
 using System.Linq;
 using DataAcess;
 using System.Collections.Generic;
+using System.Data.Entity;
 
 public class JQGridMD_00_PhieuYeuCauCapNhatHHModify : IHttpHandler, System.Web.SessionState.IRequiresSessionState
 {
@@ -806,56 +807,204 @@ public class JQGridMD_00_PhieuYeuCauCapNhatHHModify : IHttpHandler, System.Web.S
         context.Response.Write(msg);
     }
 
+    // Test-only guard: the unguarded production case is not deployed from this branch.
+    private const string ActivationGuardSession = "ANCO1_ActivationGuard_v1";
+    private List<md_phieuthongtinsanpham_log_ancotrading> ActivationGuardLogs(string id)
+    {
+        return db.md_phieuthongtinsanpham_log_ancotrading.AsNoTracking()
+            .Where(s => s.md_phieuthongtinsanpham_id == id)
+            .OrderBy(s => s.ngaytao).ThenBy(s => s.ad_log_id).ToList();
+    }
+
+    private string ActivationGuardFingerprint(List<md_phieuthongtinsanpham_log_ancotrading> logs)
+    {
+        var json = Newtonsoft.Json.JsonConvert.SerializeObject(logs.Select(s => new { s.ad_log_id, s.table, s.hanhdong, s.id_lienket, s.ngaytao }));
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+            return Convert.ToBase64String(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(json)));
+    }
+
+    private void ActivationGuardValidateLogs(List<md_phieuthongtinsanpham_log_ancotrading> logs)
+    {
+        if (logs.Count == 0) throw new InvalidOperationException("Phiếu không có log để xử lý.");
+        var entityNames = new HashSet<string>(db.GetType().GetProperties()
+            .Where(p => p.PropertyType.IsGenericType && p.PropertyType.GetGenericTypeDefinition() == typeof(System.Data.Entity.DbSet<>))
+            .Select(p => p.PropertyType.GetGenericArguments()[0].Name));
+        var ids = new HashSet<string>();
+        foreach (var log in logs)
+        {
+            string dest = log.table == typeof(md_sanpham).Name ? log.table : log.table + "_ancotrading";
+            if (string.IsNullOrWhiteSpace(log.ad_log_id) || !ids.Add(log.ad_log_id) ||
+                !entityNames.Contains(dest) ||
+                (log.hanhdong != "add" && log.hanhdong != "edit" && log.hanhdong != "del") ||
+                (log.hanhdong == "del" && string.IsNullOrWhiteSpace(log.id_lienket)))
+                throw new InvalidOperationException("Log thiếu hoặc không hợp lệ: " + log.ad_log_id);
+        }
+    }
+
+    private void ActivationGuardWrite(HttpContext context, object data, bool stream)
+    {
+        var json = Newtonsoft.Json.JsonConvert.SerializeObject(data);
+        context.Response.Write(stream ? "ANCO_GUARD " + json + "\n" : json);
+        if (stream) context.Response.Flush();
+    }
+
     public void CA_01_HieuLucCapNhatTT(HttpContext context)
     {
-        string msg = "";
         string id = context.Request.Form["id"];
-
-        context.Response.BufferOutput = false;
-
+        string mode = context.Request.Form["mode"];
+        bool preflight = mode == "preflight";
+        context.Response.ContentType = preflight ? "application/json" : "text/plain";
+        context.Response.ContentEncoding = System.Text.Encoding.UTF8;
+        context.Response.Cache.SetCacheability(HttpCacheability.NoCache);
+        context.Response.BufferOutput = preflight;
+        string runId = Guid.NewGuid().ToString("N");
+        string logPath = null;
+        bool lockHeld = false, commitAttempted = false, committed = false;
+        string lockName = "ANCO1:ActivationGuard:" + id;
+        string phase = "initial";
+        Action<string> audit = message =>
+        {
+            if (logPath != null)
+                System.IO.File.AppendAllText(logPath, DateTime.UtcNow.ToString("o") + " " + message.Replace("\r", " ").Replace("\n", " ") + Environment.NewLine);
+        };
         try
         {
+            if (userTK == null || context.Request.HttpMethod != "POST" || string.IsNullOrWhiteSpace(id))
+                throw new InvalidOperationException("Yêu cầu hoặc tài khoản không hợp lệ.");
+            string host = context.Request.Url.Host.ToLowerInvariant();
+            if ((host != "local80.webnvn.com" && host != "localhost" && host != "127.0.0.1") ||
+                !string.Equals(context.Request.ApplicationPath.TrimEnd('/'), "/anco1", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Chốt chẩn đoán chỉ cho phép ANCO1 test.");
+            if (!preflight && mode != "apply") throw new InvalidOperationException("Cần kiểm tra trước khi Hiệu Lực.");
+            db.Database.CommandTimeout = 30;
+            context.Server.ScriptTimeout = 2100;
+            var folder = context.Server.MapPath("~/App_Data/activation-guard");
+            System.IO.Directory.CreateDirectory(folder);
+            logPath = System.IO.Path.Combine(folder, runId + ".log");
+            audit("START " + mode + " voucher=" + id);
+            phase = "read-voucher";
+
+            if (!preflight)
+            {
+                // SQL application lock is session-owned and released in finally; no DB transaction during remote API calls.
+                db.Database.Connection.Open();
+                int rc = db.Database.SqlQuery<int>(
+                    "DECLARE @r int; EXEC @r = sys.sp_getapplock @Resource=@p0, @LockMode='Exclusive', @LockOwner='Session', @LockTimeout=0; SELECT @r;", lockName).Single();
+                if (rc < 0) throw new InvalidOperationException("Phiếu đang được xử lý ở phiên khác.");
+                lockHeld = true;
+            }
             var pyc = db.md_phieuthongtinsanpham_ancotrading.Where(s => s.md_phieuthongtinsanpham_id == id).FirstOrDefault();
-            if (pyc == null)
-            {
-                msg = $@"Không tìm thấy phiếu";
-                goto EndEventHandler;
-            }
-            if (pyc.trangthai1 != Helper.DANHAN)
-            {
-                msg = $@"Phiếu không ở trạng thái ""Đã Nhận""";
-                goto EndEventHandler;
-            }
-            pyc.trangthai1 = Helper.HIEULUC;
-            pyc.ngayapdung = DateTime.Now;
+            if (pyc == null || pyc.trangthai1 != Helper.DANHAN)
+                throw new InvalidOperationException("Phiếu không tồn tại hoặc không ở trạng thái Đã Nhận.");
 
-            context.Response.Write(" ");
-            context.Response.Flush();
+            phase = "read-logs";
+            var logs = ActivationGuardLogs(id);
+            ActivationGuardValidateLogs(logs);
+            string fingerprint = ActivationGuardFingerprint(logs);
+            var exec = new vnnhan00000.API_SyncData_Execute(logs, id, false) { StrictGuard = true };
 
-            var exec = new vnnhan00000.API_SyncData_Execute();
-            exec.md_phieuthongtinsanpham_id = pyc.md_phieuthongtinsanpham_id;
+            if (preflight)
+            {
+                context.Session.Remove(ActivationGuardSession);
+                phase = "sample-api";
+                var samples = logs.Where(s => s.hanhdong != "del").ToList();
+                var positions = new[] { 0, samples.Count / 2, samples.Count - 1 }.Where(i => i >= 0 && i < samples.Count).Distinct();
+                var times = new List<long>();
+                foreach (int i in positions)
+                {
+                    var item = samples[i];
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    var detail = exec.getDetailLog(item.ad_log_id, context);
+                    if (!(detail is Newtonsoft.Json.Linq.JObject))
+                        throw new InvalidOperationException("API không trả dữ liệu hợp lệ cho log " + item.ad_log_id);
+                    times.Add(sw.ElapsedMilliseconds);
+                }
+                long estimatedApiMs = times.Count == 0 ? 0L : (long)(times.Average() * samples.Count);
+                if (estimatedApiMs >= 1800000L)
+                    throw new InvalidOperationException("Ước tính riêng API vượt 30 phút (" + estimatedApiMs / 60000 + " phút). Không cho Hiệu Lực; cần tối ưu hoặc chia lô.");
+                string token = Guid.NewGuid().ToString("N");
+                context.Session[ActivationGuardSession] = new[] { id, fingerprint, token, DateTime.UtcNow.AddMinutes(10).Ticks.ToString() };
+                audit("PREFLIGHT_OK total=" + logs.Count + " samples=" + times.Count);
+                ActivationGuardWrite(context, new { ok = true, token, total = logs.Count, sampleCount = times.Count, maxApiMs = times.Count == 0 ? 0L : times.Max(), estimatedApiMs, runId }, false);
+                return;
+            }
+
+            phase = "validate-token";
+            string guardToken = context.Request.Form["guardToken"];
+            var saved = context.Session[ActivationGuardSession] as string[];
+            context.Session.Remove(ActivationGuardSession);
+            long expiry;
+            if (saved == null || saved.Length != 4 || !long.TryParse(saved[3], out expiry) ||
+                DateTime.UtcNow.Ticks > expiry || saved[0] != id || saved[1] != fingerprint || saved[2] != guardToken)
+                throw new InvalidOperationException("Kiểm tra trước chưa đạt, hết hạn hoặc log đã thay đổi. Hãy kiểm tra lại.");
+
+            phase = "map";
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            long lastProgress = -10000;
+            exec.GuardProgress = (done, total, label) =>
+            {
+                if (done == 0 || done == total || clock.ElapsedMilliseconds - lastProgress >= 5000)
+                {
+                    lastProgress = clock.ElapsedMilliseconds;
+                    audit("MAP " + done + "/" + total + " " + label);
+                    ActivationGuardWrite(context, new { kind = "progress", phase = "map", done, total, message = label, runId }, true);
+                }
+            };
+            ActivationGuardWrite(context, new { kind = "progress", phase, done = 0, total = logs.Count, message = "Bắt đầu đọc log; chưa ghi DB.", runId }, true);
             var updated = exec.MapData(context, db);
-            if (updated)
-                VNN_Function.loaddulieu_Auto(db, "");
-            else
-                msg = "Không thể cập nhật dữ liệu, kiểm tra kết nối tới ancotrading";
+            if (!updated || exec.GuardProcessed != logs.Count)
+                throw new InvalidOperationException("Chưa xử lý đầy đủ log.");
+            exec.GuardCheckpoint(context);
+            // Recheck snapshot directly from DB before writing any row.
+            if (ActivationGuardFingerprint(ActivationGuardLogs(id)) != fingerprint)
+                throw new InvalidOperationException("Log đã thay đổi trong lúc xử lý. Dừng trước khi ghi.");
+            phase = "save";
+            audit("SAVE_START total=" + logs.Count);
+            ActivationGuardWrite(context, new { kind = "progress", phase, done = logs.Count, total = logs.Count, message = "Đang ghi transaction SQL; không chạy lại.", runId }, true);
+            using (var transaction = db.Database.BeginTransaction(IsolationLevel.Serializable))
+            {
+                if (ActivationGuardFingerprint(ActivationGuardLogs(id)) != fingerprint)
+                    throw new InvalidOperationException("Log đã thay đổi trước transaction.");
+                var current = db.md_phieuthongtinsanpham_ancotrading.AsNoTracking()
+                    .Where(s => s.md_phieuthongtinsanpham_id == id).FirstOrDefault();
+                if (current == null || current.trangthai1 != Helper.DANHAN)
+                    throw new InvalidOperationException("Trạng thái phiếu đã thay đổi trước khi ghi.");
+                pyc.trangthai1 = Helper.HIEULUC;
+                pyc.ngayapdung = DateTime.Now;
+                db.SaveChanges();
+                exec.GuardCheckpoint(context);
+                phase = "commit";
+                audit("COMMIT_START");
+                commitAttempted = true;
+                transaction.Commit();
+                committed = true;
+            }
+            phase = "refresh";
+            audit("COMMIT_OK");
+            string warning = "";
+            try { VNN_Function.ADUpdateSelect_Auto(context, db, null); }
+            catch (Exception ex) { warning = " Đã ghi DB nhưng lỗi làm mới danh mục: " + ex.GetType().Name; audit("REFRESH_ERROR " + ex.GetType().Name); }
+            ActivationGuardWrite(context, new { kind = "final", ok = true, total = logs.Count, runId, message = "Hiệu lực phiếu thành công." + warning }, true);
         }
         catch (Exception ex)
         {
-            msg = ex.ToString();
+            // Do not disclose credentials or raw stack traces in the client; include stage and run ID.
+            string detail = ex is InvalidOperationException || ex is TimeoutException ? ex.Message : ex.GetType().Name;
+            try { audit("ERROR " + phase + " " + ex.GetType().Name + " " + detail); } catch { }
+            string outcome = committed ? "Đã commit, lỗi sau commit; kiểm tra phiếu, không chạy lại." :
+                commitAttempted ? "Chưa xác định được kết quả commit; đối chiếu DB trước khi chạy lại." :
+                "Dừng trước commit; chưa xác nhận Hiệu Lực.";
+            if (preflight) context.Session.Remove(ActivationGuardSession);
+            try { ActivationGuardWrite(context, new { kind = "final", ok = false, phase, runId, message = outcome + " " + detail }, !preflight); } catch { }
         }
-
-    EndEventHandler:;
-
-        if (msg.Length <= 0)
+        finally
         {
-            msg = $@"<div class='nhan-thanhcong'>Hiệu lực phiếu thành công</div>";
+            if (lockHeld)
+            {
+                try { db.Database.ExecuteSqlCommand("EXEC sys.sp_releaseapplock @Resource=@p0, @LockOwner='Session';", lockName); } catch { }
+            }
+            if (db.Database.Connection.State != ConnectionState.Closed) db.Database.Connection.Close();
         }
-        else
-        {
-            msg = $@"<div class='nhan-loi' error>{msg}</div>";
-        }
-        context.Response.Write(msg);
     }
 
     public void CA_01_NhanPhieuCapNhatTT(HttpContext context)
