@@ -1014,7 +1014,7 @@ public class JQGridMD_00_PhieuYeuCauCapNhatHHModify : IHttpHandler, System.Web.S
             var tracked = db.ChangeTracker.Entries().GroupBy(e => e.State)
                 .Select(g => g.Key.ToString() + "=" + g.Count()).ToArray();
             audit("MAP_TRACKED " + string.Join(";", tracked) + "; map_ms=" + clock.ElapsedMilliseconds);
-            audit("MAP_RESULT processed=" + exec.GuardProcessed + "; legacy_missing_product_skips=" + exec.GuardSkippedMissingProducts);
+            audit("MAP_RESULT processed=" + exec.GuardProcessed + "; legacy_missing_product_skips=" + exec.GuardSkippedMissingProducts + "; missing_product_link_skips=" + exec.GuardSkippedMissingProductLinks + "; identical_packaging_add_skips=" + exec.GuardSkippedIdenticalPackagingAdds + "; missing_codes=" + string.Join(",", exec.GuardMissingProductLinkCodes.Distinct()));
             if (!updated || exec.GuardProcessed != logs.Count)
                 throw new InvalidOperationException("Chưa xử lý đầy đủ log.");
             exec.GuardCheckpoint(context);
@@ -1081,9 +1081,9 @@ public class JQGridMD_00_PhieuYeuCauCapNhatHHModify : IHttpHandler, System.Web.S
             }
             phase = "refresh";
             audit("COMMIT_OK");
-            string warning = "";
+            string warning = exec.GuardSkippedMissingProductLinks > 0 ? " Bỏ qua " + exec.GuardSkippedMissingProductLinks + " liên kết do mã sản phẩm chưa có và phiếu không có log Add: " + string.Join(", ", exec.GuardMissingProductLinkCodes.Distinct()) + "." : "";
             try { VNN_Function.ADUpdateSelect_Auto(context, db, null); }
-            catch (Exception ex) { warning = " Đã ghi DB nhưng lỗi làm mới danh mục: " + ex.GetType().Name; audit("REFRESH_ERROR " + ex.GetType().Name); }
+            catch (Exception ex) { warning += " Đã ghi DB nhưng lỗi làm mới danh mục: " + ex.GetType().Name; audit("REFRESH_ERROR " + ex.GetType().Name); }
             ActivationGuardWrite(context, new { kind = "final", ok = true, total = logs.Count, runId, message = "Hiệu lực phiếu thành công." + warning }, true);
         }
         catch (Exception ex)
