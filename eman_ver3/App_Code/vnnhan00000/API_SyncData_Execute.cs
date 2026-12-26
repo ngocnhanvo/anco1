@@ -112,6 +112,9 @@ namespace vnnhan00000
         public Action<int, int, string> GuardProgress { get; set; }
         public int GuardProcessed { get; private set; }
         public int GuardSkippedMissingProducts { get; private set; }
+        public int GuardSkippedMissingProductLinks { get; private set; }
+        public int GuardSkippedIdenticalPackagingAdds { get; private set; }
+        public List<string> GuardMissingProductLinkCodes { get; private set; } = new List<string>();
         private readonly System.Diagnostics.Stopwatch guardClock = System.Diagnostics.Stopwatch.StartNew();
         private string guardLog = "";
 
@@ -153,6 +156,40 @@ namespace vnnhan00000
             return true;
         }
         // END ANCO_GUARD_PENDING_ADD_EDIT
+
+        // Only the current voucher may authorize creation. The source key identifies the exact SKU.
+        public static int GuardFindProductAddIndex(IList<md_phieuthongtinsanpham_log_ancotrading> entries, int current, string sourceId)
+        {
+            if (string.IsNullOrWhiteSpace(sourceId)) throw new InvalidOperationException("Missing source product key.");
+            int found = -1;
+            for (int i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                if (entry.table != "md_sanpham" || entry.hanhdong != "add" ||
+                    !string.Equals(entry.id_lienket, sourceId, StringComparison.OrdinalIgnoreCase)) continue;
+                if (found >= 0) throw new InvalidOperationException("Multiple Add logs for the same source product.");
+                found = i;
+            }
+            if (found >= 0 && found <= current) throw new InvalidOperationException("Product Add already processed but local mapping absent.");
+            return found;
+        }
+
+        // Only an identical existing source record is an idempotent Add.
+        public static bool GuardSameExistingAdd(object existing, object candidate, Type entityType,
+            string primaryKey, string sourceKey, Newtonsoft.Json.Linq.JObject payload)
+        {
+            if (existing == null || candidate == null || payload == null) return false;
+            var key = entityType.GetProperty(sourceKey);
+            if (key == null || !object.Equals(key.GetValue(existing), key.GetValue(candidate))) return false;
+            foreach (var field in payload.Properties())
+            {
+                if (field.Name == primaryKey || field.Name == sourceKey) continue;
+                var property = entityType.GetProperty(field.Name);
+                if (property == null || !property.CanRead || (!property.PropertyType.IsValueType && property.PropertyType != typeof(string))) continue;
+                if (!object.Equals(property.GetValue(existing), property.GetValue(candidate))) return false;
+            }
+            return true;
+        }
 
         private string GetGuardedModule(string link, string formData, HttpContext context)
         {
@@ -245,6 +282,9 @@ namespace vnnhan00000
 
             GuardProcessed = 0;
             GuardSkippedMissingProducts = 0;
+            GuardSkippedMissingProductLinks = 0;
+            GuardSkippedIdenticalPackagingAdds = 0;
+            GuardMissingProductLinkCodes.Clear();
             var spsLocal = new List<md_sanpham>();
             Dictionary<string, GuardedDetailWindow.Slot> prefetched = null;
             // Capture request data on the request thread; workers receive only scalar snapshots.
@@ -267,7 +307,7 @@ namespace vnnhan00000
                 if (StrictGuard)
                 {
                     GuardCheckpoint(context);
-                    if (logIndex % GuardedDetailWindow.WindowSize == 0)
+                    if (prefetched == null || logIndex % GuardedDetailWindow.WindowSize == 0)
                     {
                         var ids = logs.Skip(logIndex).Take(GuardedDetailWindow.WindowSize)
                             .Where(x => x.hanhdong != "del").Select(x => x.ad_log_id).ToList();
@@ -348,7 +388,28 @@ namespace vnnhan00000
                         string spid = db.md_sanpham.Where(s => s.ma_sanpham == masp).Select(s => s.md_sanpham_id).FirstOrDefault();
                         if (string.IsNullOrWhiteSpace(spid))
                             spid = spsLocal.Where(s => s.ma_sanpham == masp).Select(s => s.md_sanpham_id).FirstOrDefault();
-                        if (StrictGuard && string.IsNullOrWhiteSpace(spid)) GuardFail("Không ánh xạ được mã sản phẩm.");
+                        if (StrictGuard && string.IsNullOrWhiteSpace(spid))
+                        {
+                            if (string.IsNullOrWhiteSpace(masp) || string.IsNullOrWhiteSpace((string)rs.md_sanpham_id))
+                                GuardFail("Thiếu mã hoặc khóa nguồn sản phẩm.");
+                            int addIndex = GuardFindProductAddIndex(logs, logIndex, (string)rs.md_sanpham_id);
+                            if (addIndex >= 0)
+                            {
+                                // Move only the exact product Add immediately before this dependent log.
+                                // Existing product action still validates the authoritative SKU and uses its normal mapping.
+                                var productAdd = logs[addIndex];
+                                logs.RemoveAt(addIndex);
+                                logs.Insert(logIndex, productAdd);
+                                prefetched = null;
+                                logIndex--;
+                                continue;
+                            }
+                            // A missing local product without its own Add in this voucher is intentionally skipped.
+                            GuardSkippedMissingProductLinks++;
+                            GuardMissingProductLinkCodes.Add(masp);
+                            GuardProcessed++;
+                            continue;
+                        }
                         rs.md_sanpham_id = spid;
                     }
                     else if (laGiaSP)
@@ -390,6 +451,24 @@ namespace vnnhan00000
                     }
                     else
                     {
+                        if (StrictGuard && log.table == "md_donggoi")
+                        {
+                            var sourceProperty = entityType.GetProperty(sourceKeyName);
+                            var sourceId = sourceProperty == null ? null : sourceProperty.GetValue(entity) as string;
+                            if (string.IsNullOrWhiteSpace(sourceId)) GuardFail("Thiếu khóa nguồn đóng gói.");
+                            var existingAdds = db.Set(entityType).SqlQuery(
+                                "SELECT * FROM md_donggoi_ancotrading WHERE md_donggoi_id = @p0", sourceId)
+                                .AsNoTracking().Cast<object>().Take(2).ToList();
+                            if (existingAdds.Count > 0)
+                            {
+                                if (existingAdds.Count != 1 || !GuardSameExistingAdd(existingAdds[0], entity, entityType,
+                                    primaryKeyName, sourceKeyName, rs as Newtonsoft.Json.Linq.JObject))
+                                    GuardFail("Đóng gói Add đã tồn tại nhưng dữ liệu khác hoặc trùng; cần đối chiếu.");
+                                GuardSkippedIdenticalPackagingAdds++;
+                                GuardProcessed++;
+                                continue;
+                            }
+                        }
                         db.Set(entityType).Add(entity);
                         updated = true;
                     }
@@ -435,7 +514,7 @@ namespace vnnhan00000
 
                     if (actualId == null)
                     {
-                        if (log.hanhdong == "edit" & laTableSP)
+                        if (log.hanhdong == "edit" & laTableSP && !StrictGuard)
                         {
                             entity.trangthai = Helper.SOANTHAO;
                             prop.SetValue(entity, Convert.ChangeType(Helper.getNewId(), prop.PropertyType));
