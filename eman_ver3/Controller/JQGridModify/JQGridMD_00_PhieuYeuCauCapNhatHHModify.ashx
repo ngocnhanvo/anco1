@@ -942,9 +942,25 @@ public class JQGridMD_00_PhieuYeuCauCapNhatHHModify : IHttpHandler, System.Web.S
                 // add 20% margin plus reserve at least five minutes for mapping and SQL.
                 long estimatedApiMs = samples.Count <= width ? coldMs : coldMs +
                     (long)Math.Ceiling(warmRates.Max() * (samples.Count - width) * 1.20);
-                audit("SAMPLE_PROJECTION api_ms=" + estimatedApiMs + " reserve_ms=300000");
-                if (estimatedApiMs >= 1500000L)
-                    throw new InvalidOperationException("Ước tính API theo lô và dự phòng xử lý vượt 30 phút (" + ((estimatedApiMs + 300000L) / 60000) + " phút). Không cho Hiệu Lực; cần tối ưu hoặc chia lô.");
+                // Test baseline: actual 10,121-log map and SQL transaction took ~16 minutes.
+                // Keep a conservative scaled local-processing reserve rather than an optimistic fixed five minutes.
+                long measuredLocalReserveMs = Math.Max(300000L, logs.Count * 100L);
+                audit("SAMPLE_PROJECTION api_ms=" + estimatedApiMs + " reserve_ms=" + measuredLocalReserveMs);
+                if (estimatedApiMs + measuredLocalReserveMs >= 1800000L)
+                    throw new InvalidOperationException("Ước tính API theo lô và dự phòng xử lý vượt 30 phút (" + ((estimatedApiMs + measuredLocalReserveMs) / 60000) + " phút). Không cho Hiệu Lực; cần tối ưu hoặc chia lô.");
+                // Read-only proof that EF's synchronous command logger can emit a heartbeat during SaveChanges.
+                var priorLog = db.Database.Log;
+                int sqlProbeCallbacks = 0;
+                try
+                {
+                    db.Database.Log = message => { sqlProbeCallbacks++; };
+                    if (db.Database.SqlQuery<int>("SELECT CAST(1 AS INT)").Single() != 1)
+                        throw new InvalidOperationException("SQL heartbeat probe failed.");
+                }
+                finally { db.Database.Log = priorLog; }
+                if (sqlProbeCallbacks == 0)
+                    throw new InvalidOperationException("SQL heartbeat callback unavailable.");
+                audit("SQL_HEARTBEAT_PROBE callbacks=" + sqlProbeCallbacks);
                 string token = Guid.NewGuid().ToString("N");
                 context.Session[ActivationGuardSession] = new[] { id, fingerprint, token, DateTime.UtcNow.AddMinutes(10).Ticks.ToString() };
                 audit("PREFLIGHT_OK total=" + logs.Count + " samples=" + sampleCount);
@@ -1012,7 +1028,28 @@ public class JQGridMD_00_PhieuYeuCauCapNhatHHModify : IHttpHandler, System.Web.S
                     throw new InvalidOperationException("Trạng thái phiếu đã thay đổi trước khi ghi.");
                 pyc.trangthai1 = Helper.HIEULUC;
                 pyc.ngayapdung = DateTime.Now;
-                db.SaveChanges();
+                // Synchronous EF command logging: stream a heartbeat while the original transaction writes.
+                // Never print SQL text or values. No concurrent DbContext or HttpResponse access.
+                var priorSqlLog = db.Database.Log;
+                var sqlClock = System.Diagnostics.Stopwatch.StartNew();
+                long sqlLastHeartbeat = -10000L;
+                try
+                {
+                    db.Database.Log = message =>
+                    {
+                        if (priorSqlLog != null) priorSqlLog(message);
+                        long elapsed = sqlClock.ElapsedMilliseconds;
+                        if (elapsed - sqlLastHeartbeat < 5000L) return;
+                        sqlLastHeartbeat = elapsed;
+                        exec.GuardCheckpoint(context);
+                        audit("SQL_HEARTBEAT elapsed_ms=" + elapsed);
+                        ActivationGuardWrite(context, new { kind = "progress", phase = "save", done = logs.Count, total = logs.Count, message = "SQL transaction: processing, not committed.", runId }, true);
+                    };
+                    audit("SQL_SAVE_ENTER");
+                    db.SaveChanges();
+                    audit("SQL_SAVE_RETURN elapsed_ms=" + sqlClock.ElapsedMilliseconds);
+                }
+                finally { db.Database.Log = priorSqlLog; }
                 exec.GuardCheckpoint(context);
                 phase = "commit";
                 audit("COMMIT_START");
