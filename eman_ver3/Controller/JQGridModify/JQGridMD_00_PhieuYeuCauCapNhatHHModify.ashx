@@ -1041,9 +1041,25 @@ public class JQGridMD_00_PhieuYeuCauCapNhatHHModify : IHttpHandler, System.Web.S
                         long elapsed = sqlClock.ElapsedMilliseconds;
                         if (elapsed - sqlLastHeartbeat < 5000L) return;
                         sqlLastHeartbeat = elapsed;
-                        exec.GuardCheckpoint(context);
+                        try
+                        {
+                            exec.GuardCheckpoint(context);
+                        }
+                        catch (Exception guardError)
+                        {
+                            audit("SQL_HEARTBEAT_GUARD_ERROR " + guardError.GetType().Name + ";connected=" + context.Response.IsClientConnected);
+                            throw;
+                        }
                         audit("SQL_HEARTBEAT elapsed_ms=" + elapsed);
-                        ActivationGuardWrite(context, new { kind = "progress", phase = "save", done = logs.Count, total = logs.Count, message = "SQL transaction: processing, not committed.", runId }, true);
+                        try
+                        {
+                            ActivationGuardWrite(context, new { kind = "progress", phase = "save", done = logs.Count, total = logs.Count, message = "SQL transaction: processing, not committed.", runId }, true);
+                        }
+                        catch (Exception streamError)
+                        {
+                            audit("SQL_HEARTBEAT_STREAM_ERROR " + streamError.GetType().Name);
+                            throw;
+                        }
                     };
                     audit("SQL_SAVE_ENTER");
                     db.SaveChanges();
@@ -1068,7 +1084,20 @@ public class JQGridMD_00_PhieuYeuCauCapNhatHHModify : IHttpHandler, System.Web.S
         {
             // Do not disclose credentials or raw stack traces in the client; include stage and run ID.
             string detail = ex is InvalidOperationException || ex is TimeoutException ? ex.Message : ex.GetType().Name;
-            try { audit("ERROR " + phase + " " + ex.GetType().Name + " " + detail); } catch { }
+            // Diagnostic metadata only: no SQL text, parameter values or raw inner messages.
+            try
+            {
+                for (Exception cause = ex; cause != null; cause = cause.InnerException)
+                {
+                    var sqlCause = cause as System.Data.SqlClient.SqlException;
+                    if (sqlCause != null)
+                        foreach (System.Data.SqlClient.SqlError err in sqlCause.Errors)
+                            audit("SQL_ERROR number=" + err.Number + ";state=" + err.State + ";class=" + err.Class + ";line=" + err.LineNumber);
+                    audit("ERROR_CAUSE type=" + cause.GetType().FullName + ";hresult=" + cause.HResult);
+                }
+                audit("ERROR " + phase + " " + ex.GetType().Name + " " + detail);
+            }
+            catch { }
             string outcome = committed ? "Đã commit, lỗi sau commit; kiểm tra phiếu, không chạy lại." :
                 commitAttempted ? "Chưa xác định được kết quả commit; đối chiếu DB trước khi chạy lại." :
                 "Dừng trước commit; chưa xác nhận Hiệu Lực.";
