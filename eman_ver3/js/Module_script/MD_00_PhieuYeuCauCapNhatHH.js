@@ -106,6 +106,8 @@ function CA_01_HieuLucCapNhatTT(tengrid, id_parent, ma_case, Form_infor, Model_i
                     guardToken = result.token;
                     $content.text('Kiểm tra đạt: ' + result.total + ' log; ' + result.sampleCount + ' mẫu API theo lô, lô chậm nhất ' + result.maxApiMs + ' ms. Ước tính riêng API ' + Math.ceil(result.estimatedApiMs / 60000) + ' phút (chưa tính SQL). Chỉ bấm Hiệu Lực khi sẵn sàng.');
                     $('#btn-ok').button('option', 'label', 'Hiệu Lực');
+                    $('#btn-ok').button('option', 'icons', { primary: 'ui-icon-check' });
+                    $('#btn-ok').button('option', 'icon', 'ui-icon-check');
                 } else {
                     $content.text((result && result.message) || 'Kiểm tra không đạt hoặc phản hồi không hợp lệ. Chưa ghi dữ liệu.');
                 }
