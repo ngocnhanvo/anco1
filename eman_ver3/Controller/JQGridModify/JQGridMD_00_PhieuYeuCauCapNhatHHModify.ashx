@@ -906,8 +906,14 @@ public class JQGridMD_00_PhieuYeuCauCapNhatHHModify : IHttpHandler, System.Web.S
                 lockHeld = true;
             }
             var pyc = db.md_phieuthongtinsanpham_ancotrading.Where(s => s.md_phieuthongtinsanpham_id == id).FirstOrDefault();
-            if (pyc == null || pyc.trangthai1 != Helper.DANHAN)
-                throw new InvalidOperationException("Phiếu không tồn tại hoặc không ở trạng thái Đã Nhận.");
+            if (pyc == null)
+                throw new InvalidOperationException("Không tìm thấy phiếu.");
+            if (pyc.trangthai1 == Helper.DAGUI)
+                throw new InvalidOperationException("Phiếu đang ở trạng thái Chưa Nhận. Vui lòng Nhận phiếu trước khi Hiệu Lực.");
+            if (pyc.trangthai1 == Helper.HIEULUC)
+                throw new InvalidOperationException("Phiếu đã Hiệu Lực. Không thể Hiệu Lực lại.");
+            if (pyc.trangthai1 != Helper.DANHAN)
+                throw new InvalidOperationException("Phiếu chưa ở trạng thái Đã Nhận. Không thể Hiệu Lực.");
 
             phase = "read-logs";
             var logs = ActivationGuardLogs(id);
@@ -1102,7 +1108,7 @@ public class JQGridMD_00_PhieuYeuCauCapNhatHHModify : IHttpHandler, System.Web.S
                 commitAttempted ? "Chưa xác định được kết quả commit; đối chiếu DB trước khi chạy lại." :
                 "Dừng trước commit; chưa xác nhận Hiệu Lực.";
             if (preflight) context.Session.Remove(ActivationGuardSession);
-            try { ActivationGuardWrite(context, new { kind = "final", ok = false, phase, runId, message = outcome + " " + detail }, !preflight); } catch { }
+            try { ActivationGuardWrite(context, new { kind = "final", ok = false, phase, runId, message = preflight && phase == "read-voucher" ? detail : outcome + " " + detail }, !preflight); } catch { }
         }
         finally
         {
