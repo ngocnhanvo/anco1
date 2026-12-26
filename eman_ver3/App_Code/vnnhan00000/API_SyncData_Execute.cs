@@ -130,6 +130,30 @@ namespace vnnhan00000
                 throw new InvalidOperationException("Log " + guardLog + ": " + reason);
         }
 
+        // BEGIN ANCO_GUARD_PENDING_ADD_EDIT
+        // SQL cannot see an Added entity until SaveChanges. Merge an edit into that same pending row.
+        public static bool GuardMergePendingAddEdit(DbContext context, Type entityType, object edit,
+            string primaryKeyName, string sourceKeyName, object sourceIdValue, Newtonsoft.Json.Linq.JObject payload)
+        {
+            var sourceProperty = entityType.GetProperty(sourceKeyName);
+            if (sourceProperty == null || sourceIdValue == null || payload == null) return false;
+            var pending = context.Set(entityType).Local.Cast<object>()
+                .Where(x => object.Equals(sourceProperty.GetValue(x), sourceIdValue) &&
+                    context.Entry(x).State == EntityState.Added).Take(2).ToList();
+            if (pending.Count == 0) return false;
+            if (pending.Count != 1) throw new InvalidOperationException("Multiple pending additions for the same source key.");
+            var values = context.Entry(pending[0]).CurrentValues;
+            foreach (var property in payload.Properties())
+            {
+                string name = property.Name;
+                if (name == primaryKeyName || name == sourceKeyName || !values.PropertyNames.Contains(name)) continue;
+                var info = entityType.GetProperty(name);
+                if (info != null) values[name] = info.GetValue(edit);
+            }
+            return true;
+        }
+        // END ANCO_GUARD_PENDING_ADD_EDIT
+
         private string GetGuardedModule(string link, string formData, HttpContext context)
         {
             var authCookie = context.Request.Cookies[System.Web.Security.FormsAuthentication.FormsCookieName];
@@ -416,6 +440,12 @@ namespace vnnhan00000
                             entity.trangthai = Helper.SOANTHAO;
                             prop.SetValue(entity, Convert.ChangeType(Helper.getNewId(), prop.PropertyType));
                             db.Set(entityType).Add(entity);
+                            updated = true;
+                        }
+                        else if (StrictGuard && log.hanhdong == "edit" && !laTableSP &&
+                            GuardMergePendingAddEdit(db, entityType, entity, primaryKeyName, sourceKeyName,
+                                sourceIdValue, rs as Newtonsoft.Json.Linq.JObject))
+                        {
                             updated = true;
                         }
                         else GuardFail("Không tìm thấy bản ghi đích; cần đối chiếu trước khi tiếp tục.");
